@@ -11,7 +11,7 @@ pub const WIDTH: usize = 512;
 pub const HEIGHT: usize = 1024;
 
 /// What the script puts on the screen.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct Screen {
     #[serde(default)]
     pub title: String,
@@ -30,9 +30,13 @@ pub struct Screen {
     pub banner: Option<String>,
     #[serde(default)]
     pub footer: Option<String>,
+    /// A window over the rows that shows a part of the game's picture
+    /// (the Character tab's look): its height on the screen.
+    #[serde(default)]
+    pub window: Option<i32>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct Row {
     /// `action`, `toggle`, `choice`, `header` or `info`.
     pub kind: String,
@@ -70,13 +74,22 @@ pub struct Painter {
     pixels: Vec<u8>,
     /// The first row shown (the list scrolls to keep the chosen one in view).
     scroll: usize,
+    /// The window of the screen painted last, if it has one.
+    window: Option<Window>,
+}
+
+#[derive(Clone)]
+struct Window {
+    /// x, y, width, height on the screen.
+    rect: [i32; 4],
+    label: String,
 }
 
 impl Painter {
     pub fn new() -> Self {
         let font = Font::from_bytes(&include_bytes!("../assets/Inter.ttf")[..], FontSettings::default())
             .expect("the bundled font");
-        Painter { font, glyphs: HashMap::new(), pixels: vec![0; WIDTH * HEIGHT * 4], scroll: 0 }
+        Painter { font, glyphs: HashMap::new(), pixels: vec![0; WIDTH * HEIGHT * 4], scroll: 0, window: None }
     }
 
     /// Draws `screen`; the picture is [`Painter::pixels`].
@@ -85,7 +98,15 @@ impl Painter {
         self.text(MARGIN, HEADER_Y, 34.0, TEXT, &screen.title, WIDTH as i32 - 2 * MARGIN, true);
         self.tabs(screen);
         let mut top = ROWS_Y;
-        if let Some(banner) = screen.banner.as_deref().filter(|b| !b.is_empty()) {
+        self.window = None;
+        if let Some(h) = screen.window.filter(|h| (120..=600).contains(h)) {
+            let rect = [MARGIN, top, WIDTH as i32 - 2 * MARGIN, h];
+            self.round_rect(rect[0], rect[1], rect[2], rect[3], 18, ROW, 255);
+            let label = screen.banner.clone().unwrap_or_default();
+            self.window = Some(Window { rect, label });
+            self.window_note("Looking…");
+            top += h + 16;
+        } else if let Some(banner) = screen.banner.as_deref().filter(|b| !b.is_empty()) {
             self.round_rect(MARGIN, top, WIDTH as i32 - 2 * MARGIN, 96, 18, ROW, 255);
             self.text(MARGIN + 20, top + 38, 18.0, MUTED, "Look", 400, false);
             self.text(MARGIN + 20, top + 74, 28.0, TEXT, banner, WIDTH as i32 - 2 * MARGIN - 40, true);
@@ -99,6 +120,69 @@ impl Painter {
     }
 
     pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    /// Whether the screen painted last has a window.
+    pub fn has_window(&self) -> bool {
+        self.window.is_some()
+    }
+
+    /// A line in the middle of the window (while it has no picture).
+    pub fn window_note(&mut self, text: &str) {
+        let Some(Window { rect: [x, y, w, h], .. }) = self.window.clone() else { return };
+        self.round_rect(x, y, w, h, 18, ROW, 255);
+        let tw = self.measure(text, 20.0).min(w - 24);
+        self.text(x + (w - tw) / 2, y + h / 2 + 7, 20.0, MUTED, text, w - 24, false);
+    }
+
+    /// Puts `view` (RGBA8 sRGB, `vw` by `vh`) in the window, scaled to fill
+    /// it and centered, with the window's label over its foot. Returns the
+    /// picture.
+    pub fn show_in_window(&mut self, view: &[u8], vw: usize, vh: usize) -> &[u8] {
+        let Some(Window { rect: [x, y, w, h], label }) = self.window.clone() else { return &self.pixels };
+        if vw == 0 || vh == 0 || view.len() < vw * vh * 4 {
+            return &self.pixels;
+        }
+        // Cover the window: the view's middle, as large as fits.
+        let scale = (w as f32 / vw as f32).max(h as f32 / vh as f32);
+        let (sw, sh) = (w as f32 / scale, h as f32 / scale);
+        let (sx0, sy0) = ((vw as f32 - sw) / 2.0, (vh as f32 - sh) / 2.0);
+        let r = 18.0f32;
+        for py in 0..h {
+            for px in 0..w {
+                // Rounded corners: outside them the window's ground stays.
+                let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
+                let dx = (r - fx).max(fx - (w as f32 - r)).max(0.0);
+                let dy = (r - fy).max(fy - (h as f32 - r)).max(0.0);
+                if dx > 0.0 && dy > 0.0 && dx * dx + dy * dy > r * r {
+                    continue;
+                }
+                // Bilinear.
+                let u = (sx0 + fx / scale - 0.5).clamp(0.0, vw as f32 - 1.0);
+                let v = (sy0 + fy / scale - 0.5).clamp(0.0, vh as f32 - 1.0);
+                let (u0, v0) = (u as usize, v as usize);
+                let (u1, v1) = ((u0 + 1).min(vw - 1), (v0 + 1).min(vh - 1));
+                let (tu, tv) = (u - u0 as f32, v - v0 as f32);
+                let at = |uu: usize, vv: usize, k: usize| f32::from(view[(vv * vw + uu) * 4 + k]);
+                let i = ((y + py) as usize * WIDTH + (x + px) as usize) * 4;
+                for k in 0..3 {
+                    let top = at(u0, v0, k) * (1.0 - tu) + at(u1, v0, k) * tu;
+                    let bottom = at(u0, v1, k) * (1.0 - tu) + at(u1, v1, k) * tu;
+                    self.pixels[i + k] = (top * (1.0 - tv) + bottom * tv + 0.5) as u8;
+                }
+            }
+        }
+        if !label.is_empty() {
+            // A dark band at the foot for the label.
+            for py in h - 56..h {
+                let a = ((py - (h - 56)) as f32 / 56.0 * 190.0) as u8;
+                for px in 0..w {
+                    self.blend(x + px, y + py, BG_TOP, a);
+                }
+            }
+            self.text(x + 18, y + h - 18, 24.0, TEXT, &label, w - 36, true);
+        }
         &self.pixels
     }
 
@@ -399,5 +483,28 @@ mod preview {
             let s: Screen = serde_json::from_str(json).unwrap();
             std::fs::write(format!("{dir}/{name}.rgba"), p.paint(&s)).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn a_view_fills_the_window_and_leaves_the_rest() {
+        let mut p = Painter::new();
+        let s: Screen = serde_json::from_str(
+            r#"{"title":"VIbe Together","tabs":["Lobby","Character"],"tab":1,"window":340,"banner":"skatewear casual",
+                "rows":[{"kind":"toggle","label":"Own character","on":true}]}"#,
+        )
+        .unwrap();
+        p.paint(&s);
+        assert!(p.has_window());
+        let red = [250u8, 10, 10, 255].repeat(100 * 200);
+        let px = p.show_in_window(&red, 100, 200).to_vec();
+        // The window's middle is the view's red; the title above it is not.
+        let at = |x: usize, y: usize| &px[(y * WIDTH + x) * 4..(y * WIDTH + x) * 4 + 3];
+        assert_eq!(at(256, ROWS_Y as usize + 120), [250, 10, 10]);
+        assert_ne!(at(256, 20), [250, 10, 10]);
     }
 }

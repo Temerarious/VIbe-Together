@@ -708,6 +708,7 @@ local page = "home" -- the Lobby tab's page: home, join, create or lobby
 local app -- the app beside the phone
 local open = false -- the app on the phone is open
 local on_phone: boolean? = nil -- VIbe can draw on the phone (nil: not heard yet)
+local WINDOW_H = 340 -- the Character tab's window of the look, on the phone
 local sel = 0 -- on the phone: 0 the tabs, n the nth row
 local last_screen = ""
 local phone_was_up = false
@@ -1045,6 +1046,9 @@ local function screen_of()
     end
     if tab == 2 then
         screen.banner = if char_on then model_label(char_model) else "Your story character"
+        if char_on then
+            screen.window = WINDOW_H
+        end
     end
     return screen
 end
@@ -1199,6 +1203,40 @@ local function preview_clear()
     preview.pending = false
 end
 
+-- A world point to 0..1 of the screen, or nil off screen.
+local function to_screen(x: number, y: number, z: number): (number?, number?)
+    local bx, by = buffer.create(8), buffer.create(8)
+    local ok, on = ncall("GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD", "v3,buf,buf->b", x, y, z, bx, by)
+    if not ok or on ~= true then
+        return nil, nil
+    end
+    return buffer.readf32(bx, 0), buffer.readf32(by, 0)
+end
+
+-- Asks VIbe for the part of the picture the look stands in, for the
+-- phone's window: from its feet to above its head, as wide as the window
+-- is shaped.
+local function view_of(ped: string)
+    local ok, x, y, z = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+    if not ok then
+        return
+    end
+    local fx, fy = to_screen(x, y, z - 1.05)
+    local hx, hy = to_screen(x, y, z + 0.95)
+    if fx == nil or hx == nil or fy == nil or hy == nil then
+        return
+    end
+    local tall = math.abs(fy - hy) * 1.12
+    if tall < 0.02 then
+        return
+    end
+    local mid_x, mid_y = (fx + hx) / 2, (fy + hy) / 2
+    -- The window is 456 by WINDOW_H on a 512 by 1024 screen; the frame is
+    -- about 16:9, so a part `tall` high is this wide to keep the shape.
+    local wide = tall * (456 / WINDOW_H) * (9 / 16)
+    vise.events.emit(PHONE, { op = "view", x = mid_x - wide / 2, y = mid_y - tall / 2, w = wide, h = tall })
+end
+
 local function update_preview(dt: number)
     preview_dir:tick(dt)
     local want = (open or app.visible) and tab == 2 and char_on and vise.native.available()
@@ -1213,6 +1251,9 @@ local function update_preview(dt: number)
             local turn = if HEADING_IN_RADIANS then dt * 0.8 else dt * 0.8 * RAD
             ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
         end
+        if open then
+            view_of(ped)
+        end
     end
     if preview.pending or preview.model == char_model or preview.failed == char_model then
         return
@@ -1223,20 +1264,35 @@ local function update_preview(dt: number)
         return
     end
     local ok, x, y, z = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-    local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
-    if not ok or not ok_h then
+    if not ok then
         return
     end
-    local rad = if HEADING_IN_RADIANS then h else h / RAD
+    -- In front of the camera, a little to its left (clear of the player and
+    -- the phone in hand), facing it: where the camera sees the whole body.
+    local ok_c, cx, cy = ncall("CAMERA::GET_GAMEPLAY_CAM_COORD", "->v3")
+    local ok_r, _, _, yaw = ncall("CAMERA::GET_GAMEPLAY_CAM_ROT", "i32->v3", 2)
+    local px, py, facing
+    if ok_c and ok_r and type(yaw) == "number" then
+        local a = math.rad(yaw)
+        local fx, fy = -math.sin(a), math.cos(a)
+        px = cx + fx * 4.2 - fy * 1.1
+        py = cy + fy * 4.2 + fx * 1.1
+        facing = math.atan2(-(cx - px), cy - py) -- toward the camera
+    else
+        local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
+        local rad = if ok_h then (if HEADING_IN_RADIANS then h else h / RAD) else 0.0
+        px, py = x - math.sin(rad) * 2.4, y + math.cos(rad) * 2.4
+        facing = rad + math.pi
+    end
     local model = char_model
     preview.model = model
     preview.pending = true
     preview_dir:spawn_async({
         model = ViseHelpers.model_hash64(model),
-        x = x - math.sin(rad) * 2.4,
-        y = y + math.cos(rad) * 2.4,
+        x = px,
+        y = py,
         z = z,
-        heading = h + (if HEADING_IN_RADIANS then math.pi else 180.0),
+        heading = if HEADING_IN_RADIANS then facing else facing * RAD,
         snap_ground = true,
         mission_entity = true,
         block_non_temp_events = true,

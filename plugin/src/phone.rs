@@ -26,11 +26,15 @@ const HOLD_MS: u32 = 500;
 type Give = unsafe extern "C" fn(*const u8, usize) -> u64;
 type Hold = unsafe extern "C" fn(u32);
 type Painted = unsafe extern "C" fn() -> u64;
+type ViewAsk = unsafe extern "C" fn(f32, f32, f32, f32, u32);
+type ViewRead = unsafe extern "C" fn(*mut u8, usize, *mut u32) -> u64;
 
 struct Exports {
     give: Give,
     hold: Hold,
     painted: Painted,
+    /// A part of the game's picture (VIbe 1.0.4 on).
+    view: Option<(ViewAsk, ViewRead)>,
 }
 
 #[cfg(windows)]
@@ -54,6 +58,13 @@ fn exports() -> Option<Exports> {
             give: std::mem::transmute::<*mut c_void, Give>(find(b"VIbe_phone_give\0")?),
             hold: std::mem::transmute::<*mut c_void, Hold>(find(b"VIbe_phone_hold\0")?),
             painted: std::mem::transmute::<*mut c_void, Painted>(find(b"VIbe_phone_painted\0")?),
+            view: match (find(b"VIbe_phone_view_ask\0"), find(b"VIbe_phone_view_read\0")) {
+                (Some(ask), Some(read)) => Some((
+                    std::mem::transmute::<*mut c_void, ViewAsk>(ask),
+                    std::mem::transmute::<*mut c_void, ViewRead>(read),
+                )),
+                _ => None,
+            },
         })
     }
 }
@@ -75,18 +86,26 @@ enum Ask {
     Hide,
     /// Say whether the phone screen can be used.
     Ask,
+    /// Show this part of the game's picture (0 to 1) in the screen's window.
+    View { x: f32, y: f32, w: f32, h: f32 },
 }
+
+/// The largest part of the picture read (a side).
+const VIEW_MAX: usize = 1024;
 
 pub struct Phone {
     exports: Option<Exports>,
     painter: Option<Painter>,
     kept: Option<Instant>,
     holding: bool,
+    /// The last part of the picture shown, by its number, and room for it.
+    view_serial: u64,
+    view: Vec<u8>,
 }
 
 impl Phone {
     pub fn new() -> Self {
-        Phone { exports: exports(), painter: None, kept: None, holding: false }
+        Phone { exports: exports(), painter: None, kept: None, holding: false, view_serial: 0, view: Vec::new() }
     }
 
     /// Whether VIbe can put the app on the phone.
@@ -100,7 +119,8 @@ impl Phone {
             // SAFETY: VIbe's export, no arguments.
             unsafe { (e.painted)() }
         });
-        json!({ "available": self.available(), "painted": painted })
+        let view = self.exports.as_ref().is_some_and(|e| e.view.is_some());
+        json!({ "available": self.available(), "painted": painted, "view": view })
     }
 
     /// A message from the script; true when it asked for the state.
@@ -110,10 +130,24 @@ impl Phone {
             Ask::Show { screen } => {
                 let Some(e) = &self.exports else { return false };
                 let painter = self.painter.get_or_insert_with(Painter::new);
-                let pixels = painter.paint(&screen);
+                painter.paint(&screen);
+                if painter.has_window() && e.view.is_none() {
+                    painter.window_note("Update VIbe to see the look here");
+                }
+                // The window's part of the picture again (it is redrawn
+                // when the next part comes).
+                self.view_serial = 0;
+                let pixels = painter.pixels();
                 // SAFETY: VIbe's export; it copies the picture.
                 unsafe { (e.give)(pixels.as_ptr(), pixels.len()) };
                 self.kept = Some(Instant::now());
+                false
+            }
+            Ask::View { x, y, w, h } => {
+                if let Some((ask, _)) = self.exports.as_ref().and_then(|e| e.view) {
+                    // SAFETY: VIbe's export.
+                    unsafe { ask(x, y, w, h, 500) };
+                }
                 false
             }
             Ask::Keep => {
@@ -132,6 +166,28 @@ impl Phone {
     pub fn tick(&mut self) {
         let Some(e) = &self.exports else { return };
         let keep = self.kept.is_some_and(|at| at.elapsed() < KEEP);
+        let view_read = e.view.map(|(_, read)| read);
+        if let (true, Some(read), Some(painter)) = (keep, view_read, self.painter.as_mut()) {
+            if !painter.has_window() {
+                return self.hold_tick(keep);
+            }
+            self.view.resize(VIEW_MAX * VIEW_MAX * 4, 0);
+            let mut size = [0u32; 2];
+            // SAFETY: VIbe's export; the buffer and size are ours.
+            let serial = unsafe { read(self.view.as_mut_ptr(), self.view.len(), size.as_mut_ptr()) };
+            let (w, h) = (size[0] as usize, size[1] as usize);
+            if serial != 0 && serial != self.view_serial && w * h * 4 <= self.view.len() {
+                self.view_serial = serial;
+                let pixels = painter.show_in_window(&self.view, w, h);
+                // SAFETY: as above.
+                unsafe { (e.give)(pixels.as_ptr(), pixels.len()) };
+            }
+        }
+        self.hold_tick(keep);
+    }
+
+    fn hold_tick(&mut self, keep: bool) {
+        let Some(e) = &self.exports else { return };
         if keep {
             // SAFETY: VIbe's export.
             unsafe { (e.hold)(HOLD_MS) };
