@@ -23,7 +23,8 @@ The app has two tabs:
 - **Lobby**: create, join and run a lobby (below).
 - **Character**: the character you play in lobbies, kept apart from your
   story character (who waits, hidden, where you left them). Choose body,
-  age and look; the look stands in front of you while you choose.
+  age and look; the look stands in front of you while you choose, and (with
+  VIbe 1.0.4 on) shows enlarged, turning, in a window on the phone.
 
 - **Create a lobby**: pick the player limit (2 to 16) and whether it shows on
   your network, then **Start lobby**. **Copy join code** puts the code on the
