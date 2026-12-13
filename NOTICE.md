@@ -14,6 +14,19 @@ ReVIvedMP's `crates/revived-net` (commit 60ea182). The packet header and
 reliable-part layout in `crates/vt-net/src/proto.rs` follow ReVIvedMP's
 protocol v0 design. Each file says what was changed.
 
+## Modmee Character Editor (GPL-3.0-or-later)
+
+The body editor in the release (`plugins/modmee.asi`,
+`plugins/modmee_core/`) is the Modmee Character Editor built from its source
+at commit `adf2ce2b02f45a3603e844e7bc25e98005114464`
+(https://github.com/Modmee/modmee-character-editor), modified: this
+repository adds `body/vibe_ext.inc` and applies `body/modmee.patch`
+(changed 13 Dec 2026), so VIbe Together's phone app can ask it for a body.
+Its licence and its own notices, which carry the notices of the work it
+builds on, are in `licences/body-editor/` in the release. The interface
+follows the design of the modmee-vimp fork's `vimp_ext.inc`
+(GPL-3.0-or-later).
+
 ## Inter (SIL Open Font License 1.1)
 
 Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)

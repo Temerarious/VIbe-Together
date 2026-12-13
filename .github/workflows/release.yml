@@ -1,14 +1,23 @@
-# A tag v<version>, or a release published on GitHub with such a tag, builds
-# the plugin on Windows and attaches what the VIbe launcher's Mod Store
-# installs: VIbe-Together-<version>.zip, laid out as VISE's folders
-# (plugins\, scripts\), and SHA256SUMS.txt.
+# Builds what the VIbe launcher's Mod Store installs: VIbe-Together-<version>.zip,
+# laid out as VISE's folders (plugins\, scripts\), and SHA256SUMS.txt.
+#
+# - A tag v<version>, or a release published on GitHub, builds and attaches both
+#   to the release.
+# - A push to a work/ branch, or a manual run, builds the same zip and keeps it
+#   as the run's artifact, for trying before a release.
+#
+# The body editor is the Modmee Character Editor at a pinned commit, with this
+# repository's interface added (body/vibe_ext.inc, body/modmee.patch), built
+# with MSVC against VISE's SDK headers at a pinned commit.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+    branches: ["work/**"]
   release:
     types: [published]
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref_name }}
@@ -16,6 +25,12 @@ concurrency:
 
 permissions:
   contents: write
+
+env:
+  MODMEE_REPO: https://github.com/Modmee/modmee-character-editor.git
+  MODMEE_COMMIT: adf2ce2b02f45a3603e844e7bc25e98005114464
+  VISE_REPO: https://github.com/letilav0/VISE.git
+  VISE_COMMIT: 2e336b733061605a564c976a97ceb7771560de32
 
 jobs:
   release:
@@ -26,27 +41,58 @@ jobs:
         run: cargo test --locked
       - name: Build
         run: cargo build --release --locked -p vibe-together
+      - name: Body editor source
+        shell: pwsh
+        run: |
+          git clone --quiet $env:MODMEE_REPO body-src
+          git -C body-src checkout --quiet $env:MODMEE_COMMIT
+          Copy-Item body/vibe_ext.inc body-src/source/src/
+          git -C body-src apply -C1 --verbose ../body/modmee.patch
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          git clone --quiet --filter=blob:none $env:VISE_REPO vise-src
+          git -C vise-src checkout --quiet $env:VISE_COMMIT
+      - name: Body editor build
+        run: |
+          cmake -S body-src/source -B body-build -A x64 -DVISE_SDK="${{ github.workspace }}/vise-src/sdk/include"
+          cmake --build body-build --config Release
       - name: Package
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}".TrimStart("v")
+          $ref = "${{ github.ref_name }}"
+          $version = if ("${{ github.ref_type }}" -eq "tag" -or "${{ github.event_name }}" -eq "release") { $ref.TrimStart("v") } else { "test-" + "${{ github.sha }}".Substring(0, 7) }
           $stage = "stage"
-          New-Item -ItemType Directory -Force "$stage/plugins", "$stage/scripts/vibe_together" | Out-Null
+          New-Item -ItemType Directory -Force "$stage/plugins/modmee_core", "$stage/scripts/vibe_together", "$stage/licences/body-editor" | Out-Null
           Copy-Item target/release/vibe_together.dll "$stage/plugins/vibe-together.asi"
+          Copy-Item body-build/Release/modmee.asi "$stage/plugins/"
+          Copy-Item body-build/Release/modmee_core.dll "$stage/plugins/modmee_core/"
+          Copy-Item body-src/plugins/* "$stage/plugins/"
           Copy-Item scripts/vibe_together.luau "$stage/scripts/"
           Copy-Item scripts/vibe_together/icon.png "$stage/scripts/vibe_together/"
           Copy-Item LICENSE, NOTICE.md, README.md, plugin/assets/Inter-OFL.txt $stage
+          Copy-Item body-src/LICENSE, body-src/NOTICE*.md "$stage/licences/body-editor/"
+          Copy-Item body/vibe_ext.inc, body/modmee.patch "$stage/licences/body-editor/"
+          "Source: $env:MODMEE_REPO at $env:MODMEE_COMMIT, with vibe_ext.inc added and modmee.patch applied." |
+            Out-File -Encoding utf8 "$stage/licences/body-editor/SOURCE.txt"
           $zip = "VIbe-Together-$version.zip"
           Compress-Archive -Path "$stage/*" -DestinationPath $zip
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           "$hash  $zip" | Out-File -Encoding ascii SHA256SUMS.txt
           "ZIP=$zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Keep the build
+        if: github.ref_type != 'tag' && github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibe-together-test
+          path: |
+            ${{ env.ZIP }}
+            SHA256SUMS.txt
       - name: Publish
+        if: github.ref_type == 'tag' || github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = if ("${{ github.event_name }}" -eq "release") { "${{ github.event.release.tag_name }}" } else { "${{ github.ref_name }}" }
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "${{ env.ZIP }}" SHA256SUMS.txt --clobber
