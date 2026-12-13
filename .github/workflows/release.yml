@@ -1,0 +1,40 @@
+# A tag v<version> builds the plugin on Windows and publishes the release the
+# VIbe launcher's Mod Store installs: VIbe-Together-<version>.zip, laid out as
+# VISE's folders (plugins\, scripts\), and SHA256SUMS.txt.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked -p vibe-together
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $stage = "stage"
+          New-Item -ItemType Directory -Force "$stage/plugins", "$stage/scripts/vibe_together" | Out-Null
+          Copy-Item target/release/vibe_together.dll "$stage/plugins/vibe-together.asi"
+          Copy-Item scripts/vibe_together.luau "$stage/scripts/"
+          Copy-Item scripts/vibe_together/icon.png "$stage/scripts/vibe_together/"
+          Copy-Item LICENSE, NOTICE.md, README.md $stage
+          $zip = "VIbe-Together-$version.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Out-File -Encoding ascii SHA256SUMS.txt
+          "ZIP=$zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" "${{ env.ZIP }}" SHA256SUMS.txt --title "VIbe Together ${{ github.ref_name }}" --notes-file README.md
