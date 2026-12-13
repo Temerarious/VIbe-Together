@@ -610,6 +610,10 @@ local function in_lobby(): boolean
     return state.mode == "hosting" or state.mode == "joined"
 end
 
+-- Set while the Character tab is open: the look is being chosen, so the
+-- player's body is not made again at every change (it is when they leave).
+local browsing = false
+
 -- Every frame: keeps the player in the right character.
 local function update_character(dt: number)
     char_dir:tick(dt)
@@ -619,7 +623,7 @@ local function update_character(dt: number)
         local ped = swap.online_ped
         if swap.wait > 0.0 then
             return
-        elseif not want or (swap.model ~= char_model and char_on) then
+        elseif not want or (swap.model ~= char_model and char_on and not browsing) then
             back_to_story() -- left the lobby, turned it off, or picked another look (made again below)
         elseif ped ~= nil and exists(ped) and is_dead(ped) then
             back_to_story("Your online character went down; back in a moment")
@@ -689,21 +693,39 @@ end
 
 -- ---------------------------------------------------------------------------
 -- The phone app
+--
+-- Two tabs, Lobby and Character. With a VIbe that can draw on the phone
+-- (`VIbe_phone_*`, asked through the plugin), the app is drawn on the phone
+-- in the player's hand and takes the phone's buttons while it is open: the
+-- script says what is on the screen (`vibe_together:phone`) and the plugin
+-- draws it. With an older VIbe it is drawn beside the phone (`PhoneApp`).
 -- ---------------------------------------------------------------------------
 
-local page = "home"
-local app
+local PHONE = "vibe_together:phone"
+local TABS = { "Lobby", "Character" }
+local tab = 1
+local page = "home" -- the Lobby tab's page: home, join, create or lobby
+local app -- the app beside the phone
+local open = false -- the app on the phone is open
+local on_phone: boolean? = nil -- VIbe can draw on the phone (nil: not heard yet)
+local sel = 0 -- on the phone: 0 the tabs, n the nth row
+local last_screen = ""
+local phone_was_up = false
+-- Whether VIbe has put the app on the phone since it opened: VIbe counts
+-- its copies onto the screen; none a moment after opening means it did not
+-- find the screen, and the app moves beside the phone.
+local painted_at_open: number? = nil
+local opened_for = 0.0
+local checked = false
 
 local function go(to: string)
     page = to
+    sel = -1 -- the new page starts at its first row
     if app ~= nil then
-        app.selected = 0 -- the new page starts at its first row
+        app.selected = 0
     end
     if to == "join" then
         send({ op = "scan" })
-    end
-    if to == "character" then
-        pick_group(body_index(char_model), age_index(char_model))
     end
 end
 
@@ -716,11 +738,67 @@ local function players_header()
     return string.format("Players %d / %d", #(state.players or {}), state.max or 0)
 end
 
-local function rows_for_page()
-    local rows = {}
-    local function add(row)
-        table.insert(rows, row)
+local function character_rows(add)
+    if #swap.note > 0 then
+        add({ kind = "info", label = swap.note })
     end
+    add({
+        kind = "toggle",
+        label = "Own character in lobbies",
+        value = char_on,
+        on_change = function(v)
+            char_on = v == true
+            vise.storage.set("oc_on", char_on)
+        end,
+    })
+    if not char_on then
+        add({ kind = "info", label = "You play lobbies as your story character" })
+        return
+    end
+    local body, age = body_index(char_model), age_index(char_model)
+    add({
+        kind = "choice",
+        label = "Body",
+        choices = BODIES,
+        value = body,
+        on_change = function(v)
+            pick_group(v, age)
+        end,
+    })
+    add({
+        kind = "choice",
+        label = "Age",
+        choices = AGES,
+        value = age,
+        on_change = function(v)
+            pick_group(body, v)
+        end,
+    })
+    local models, labels = styles_for(body, age)
+    if #models > 0 then
+        add({
+            kind = "choice",
+            label = "Look",
+            choices = labels,
+            value = table.find(models, char_model) or 1,
+            on_change = function(v)
+                set_char_model(models[v])
+            end,
+        })
+        add({
+            kind = "action",
+            label = "Surprise me",
+            on_select = function()
+                set_char_model(models[math.random(1, #models)])
+            end,
+        })
+    else
+        add({ kind = "info", label = "No looks of this kind in this game" })
+    end
+    add({ kind = "info", label = "Your story character waits where you left them" })
+end
+
+local function lobby_rows(add)
     local function message()
         if type(state.message) == "string" and #state.message > 0 then
             add({ kind = "info", label = state.message })
@@ -732,78 +810,12 @@ local function rows_for_page()
     elseif page == "lobby" then
         page = "home"
     end
-    local function character_note()
-        if #swap.note > 0 then
-            add({ kind = "info", label = swap.note })
-        end
-    end
 
     if page == "home" then
         message()
         add({ kind = "info", label = "Playing as " .. name })
         add({ kind = "action", label = "Join a lobby", on_select = function() go("join") end })
         add({ kind = "action", label = "Create a lobby", on_select = function() go("create") end })
-        add({
-            kind = "action",
-            label = "Online character",
-            detail = if char_on then model_label(char_model) else "story character",
-            on_select = function() go("character") end,
-        })
-    elseif page == "character" then
-        character_note()
-        add({
-            kind = "toggle",
-            label = "Own character in lobbies",
-            value = char_on,
-            on_change = function(v)
-                char_on = v == true
-                vise.storage.set("oc_on", char_on)
-            end,
-        })
-        if char_on then
-            local body, age = body_index(char_model), age_index(char_model)
-            add({
-                kind = "choice",
-                label = "Body",
-                choices = BODIES,
-                value = body,
-                on_change = function(v)
-                    pick_group(v, age)
-                end,
-            })
-            add({
-                kind = "choice",
-                label = "Age",
-                choices = AGES,
-                value = age,
-                on_change = function(v)
-                    pick_group(body, v)
-                end,
-            })
-            local models, labels = styles_for(body, age)
-            if #models > 0 then
-                add({
-                    kind = "choice",
-                    label = "Look",
-                    choices = labels,
-                    value = table.find(models, char_model) or 1,
-                    on_change = function(v)
-                        set_char_model(models[v])
-                    end,
-                })
-                add({
-                    kind = "action",
-                    label = "Surprise me",
-                    on_select = function()
-                        set_char_model(models[math.random(1, #models)])
-                    end,
-                })
-            else
-                add({ kind = "info", label = "No looks of this kind in this game" })
-            end
-            add({ kind = "info", label = "Your story character waits where you left them" })
-        end
-        add({ kind = "action", label = "Back", on_select = function() go("home") end })
     elseif page == "join" then
         message()
         add({ kind = "header", label = if state.scanning then "Looking on your network…" else "On your network" })
@@ -869,7 +881,7 @@ local function rows_for_page()
         if mode == "joining" then
             add({ kind = "info", label = "Joining…" })
             add({ kind = "action", label = "Cancel", on_select = function() send({ op = "leave" }) end })
-            return rows
+            return
         end
         add({ kind = "header", label = tostring(state.lobby or "Lobby") })
         local hosting = mode == "hosting"
@@ -886,7 +898,9 @@ local function rows_for_page()
                 end,
             })
         end
-        character_note()
+        if #swap.note > 0 then
+            add({ kind = "info", label = swap.note })
+        end
         add({ kind = "header", label = players_header() })
         for _, pl in ipairs(state.players or {}) do
             local tag = ""
@@ -916,36 +930,333 @@ local function rows_for_page()
             add({ kind = "action", label = "Leave lobby", on_select = function() send({ op = "leave" }) end })
         end
     end
+end
+
+local function set_tab(t: number)
+    if t == tab then
+        return
+    end
+    tab = t
+    sel = 0
+    if app ~= nil then
+        app.selected = 0
+    end
+    browsing = tab == 2
+    if browsing then
+        pick_group(body_index(char_model), age_index(char_model))
+    end
+end
+
+-- The rows of the tab shown; `with_tabs` puts the tab choice first (the app
+-- beside the phone has no tab bar).
+local function rows_now(with_tabs: boolean)
+    local rows = {}
+    local function add(row)
+        table.insert(rows, row)
+    end
+    if with_tabs then
+        add({
+            kind = "choice",
+            label = "View",
+            choices = TABS,
+            value = tab,
+            on_change = function(v)
+                set_tab(v)
+            end,
+        })
+    end
+    if tab == 2 then
+        character_rows(add)
+    else
+        lobby_rows(add)
+    end
     return rows
 end
 
+-- The app beside the phone.
 app = PhoneApp.create_app({
     id = "vibe_together",
     title = "VIbe Together",
     subtitle = "Play together",
     rows = {},
     on_back = function()
-        if page == "join" or page == "create" or page == "character" then
+        if tab == 1 and (page == "join" or page == "create") then
             go("home")
-            app:set_rows(rows_for_page())
+            app:set_rows(rows_now(true))
         else
             app.visible = false
+            browsing = false
         end
     end,
 })
 app.visible = false
 
-local function refresh_rows()
-    app:set_rows(rows_for_page())
+-- The app on the phone ------------------------------------------------------
+
+local rows = {}
+
+local function selectable(row): boolean
+    return row.kind == "action" or row.kind == "toggle" or row.kind == "choice"
 end
-refresh_rows()
+
+local function next_row(from: number, step: number): number?
+    local i = from + step
+    while i >= 1 and i <= #rows do
+        if selectable(rows[i]) then
+            return i
+        end
+        i += step
+    end
+    return nil
+end
+
+local function phone_up(): boolean?
+    local p = if type(vise.gameui) == "table" then vise.gameui.phone else nil
+    if type(p) ~= "table" or type(p.is_open) ~= "function" then
+        return nil
+    end
+    local ok, up = pcall(p.is_open)
+    return if ok then up == true else nil
+end
+
+local function screen_of()
+    local list = {}
+    for _, row in ipairs(rows) do
+        local entry = { kind = row.kind, label = row.label }
+        if row.kind == "choice" and type(row.choices) == "table" then
+            entry.detail = row.choices[row.value]
+        elseif type(row.detail) == "string" and #row.detail > 0 then
+            entry.detail = row.detail
+        end
+        if row.kind == "toggle" then
+            entry.on = row.value == true
+        end
+        table.insert(list, entry)
+    end
+    local screen = {
+        title = "VIbe Together",
+        tabs = TABS,
+        tab = tab - 1,
+        rows = list,
+        footer = if sel == 0 then "◀▶ tab   ↓ list   B close" else "↑↓ move   ◀▶ change   A select   B back",
+    }
+    if sel > 0 then
+        screen.selected = sel - 1
+    end
+    if tab == 2 then
+        screen.banner = if char_on then model_label(char_model) else "Your story character"
+    end
+    return screen
+end
+
+local function show_screen()
+    rows = rows_now(false)
+    if sel == -1 then
+        sel = next_row(0, 1) or 0
+    end
+    if sel > #rows or (sel > 0 and not selectable(rows[sel])) then
+        sel = next_row(math.min(sel, #rows + 1), -1) or next_row(0, 1) or 0
+    end
+    local screen = screen_of()
+    -- Said again only when it changed (the plugin draws it each time).
+    local key = string.format("%d|%d|%d|%s", tab, sel, #rows, tostring(screen.banner))
+    for _, r in ipairs(screen.rows) do
+        key ..= "|" .. r.label .. "|" .. tostring(r.detail) .. "|" .. tostring(r.on)
+    end
+    if key ~= last_screen then
+        last_screen = key
+        vise.events.emit(PHONE, { op = "show", screen = screen })
+    end
+end
+
+local function close_app()
+    if open then
+        open = false
+        vise.events.emit(PHONE, { op = "hide" })
+    end
+    app.visible = false
+    browsing = false
+    last_screen = ""
+end
 
 local function open_app()
+    if on_phone and phone_up() ~= false then
+        app.visible = false
+        open = true
+        phone_was_up = false
+        opened_for = 0.0
+        checked = false
+        sel = 0
+        browsing = tab == 2
+        last_screen = ""
+        show_screen()
+        return
+    end
     if not vise.ui.available() then
         log("the app needs enable_overlay = true in vise.ini")
     end
-    refresh_rows()
+    browsing = tab == 2
+    app:set_rows(rows_now(true))
     app.visible = true
+end
+
+local function pressed(key: string, pad: string): boolean
+    return vise.input.just_pressed(key) or vise.input.pad_just_pressed(pad)
+end
+
+-- The phone's buttons, while the app is on it (VIbe keeps them from the
+-- title meanwhile).
+local function phone_input()
+    local row = if sel > 0 then rows[sel] else nil
+    if pressed("DOWN", "DPAD_DOWN") then
+        sel = next_row(sel, 1) or sel
+    elseif pressed("UP", "DPAD_UP") then
+        sel = next_row(sel, -1) or 0
+    elseif pressed("LEFT", "DPAD_LEFT") or pressed("RIGHT", "DPAD_RIGHT") then
+        local step = if vise.input.just_pressed("LEFT") or vise.input.pad_just_pressed("DPAD_LEFT") then -1 else 1
+        if row == nil then
+            set_tab((tab - 1 + step) % #TABS + 1)
+        elseif row.kind == "choice" and type(row.choices) == "table" and #row.choices > 0 then
+            local v = (row.value - 1 + step) % #row.choices + 1
+            if row.on_change then
+                row.on_change(v)
+            end
+        elseif row.kind == "toggle" and row.on_change then
+            row.on_change(not row.value)
+        end
+    elseif pressed("ENTER", "A") then
+        if row == nil then
+            sel = next_row(0, 1) or 0
+        elseif row.kind == "action" and row.on_select then
+            row.on_select(row)
+        elseif row.kind == "toggle" and row.on_change then
+            row.on_change(not row.value)
+        elseif row.kind == "choice" and type(row.choices) == "table" and #row.choices > 0 and row.on_change then
+            row.on_change(row.value % #row.choices + 1)
+        end
+    elseif pressed("BACKSPACE", "B") then
+        if tab == 1 and (page == "join" or page == "create") then
+            go("home")
+        elseif sel > 0 then
+            sel = 0
+        else
+            close_app()
+            return
+        end
+    end
+    show_screen()
+    vise.events.emit(PHONE, { op = "keep" })
+end
+
+-- Every frame for whichever app is open.
+local function update_app(dt: number)
+    if open then
+        opened_for += dt
+        if not checked and opened_for > 1.5 then
+            checked = true
+            vise.events.emit(PHONE, { op = "ask" })
+        end
+        local up = phone_up()
+        if up == true then
+            phone_was_up = true
+        elseif up == false and phone_was_up then
+            close_app() -- the phone was put away
+            return
+        end
+        phone_input()
+    elseif app.visible then
+        local input = app:handle_input()
+        if input == "accept" or input == "left" or input == "right" then
+            app:set_rows(rows_now(true)) -- a page or a setting changed
+        end
+        if not app.visible then
+            browsing = false
+        end
+    end
+end
+
+-- When something outside the app changed (the lobby's state).
+local function refresh_rows()
+    if open then
+        show_screen()
+    elseif app.visible then
+        app:set_rows(rows_now(true))
+    end
+end
+
+-- The Character tab's model ----------------------------------------------------
+
+-- The look being chosen, standing in front of the player and turning.
+local preview_dir = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
+local preview = { ped = nil :: string?, model = nil :: string?, pending = false, failed = nil :: string? }
+
+local function preview_clear()
+    if preview.model ~= nil or preview.pending then
+        preview_dir:cleanup("delete")
+    end
+    preview.ped = nil
+    preview.model = nil
+    preview.pending = false
+end
+
+local function update_preview(dt: number)
+    preview_dir:tick(dt)
+    local want = (open or app.visible) and tab == 2 and char_on and vise.native.available()
+    if not want then
+        preview_clear()
+        return
+    end
+    local ped = preview.ped
+    if ped ~= nil and exists(ped) then
+        local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
+        if ok then
+            local turn = if HEADING_IN_RADIANS then dt * 0.8 else dt * 0.8 * RAD
+            ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
+        end
+    end
+    if preview.pending or preview.model == char_model or preview.failed == char_model then
+        return
+    end
+    preview_clear()
+    local me = player_ped()
+    if me == nil then
+        return
+    end
+    local ok, x, y, z = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
+    local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
+    if not ok or not ok_h then
+        return
+    end
+    local rad = if HEADING_IN_RADIANS then h else h / RAD
+    local model = char_model
+    preview.model = model
+    preview.pending = true
+    preview_dir:spawn_async({
+        model = ViseHelpers.model_hash64(model),
+        x = x - math.sin(rad) * 2.4,
+        y = y + math.cos(rad) * 2.4,
+        z = z,
+        heading = h + (if HEADING_IN_RADIANS then math.pi else 180.0),
+        snap_ground = true,
+        mission_entity = true,
+        block_non_temp_events = true,
+        invincible = true,
+        tag = "vibe_together_preview",
+    }, function(new_ped, err)
+        preview.pending = false
+        if new_ped == nil then
+            log("could not show the look " .. model .. ": " .. tostring(err))
+            preview.failed = model
+            preview.model = nil
+            return
+        end
+        if preview.model ~= model then
+            preview_dir:delete(new_ped)
+            return
+        end
+        preview.ped = new_ped
+        ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", new_ped, true)
+    end)
 end
 
 -- The app's tile on the phone's home screen, with the VIbe logo.
@@ -972,6 +1283,41 @@ local function add_tile(dt: number)
         tile_id = id
     elseif err ~= nil then
         log("phone tile not yet: " .. tostring(err))
+    end
+end
+
+vise.events.on("vibe_together:phone_state", function(s)
+    if type(s) == "table" then
+        local was = on_phone
+        on_phone = s.available == true
+        local painted = if type(s.painted) == "number" then s.painted else 0
+        if open and checked and painted_at_open ~= nil and painted <= painted_at_open then
+            log("VIbe did not find the phone's screen: the app opens beside the phone")
+            on_phone = false
+            close_app()
+            open_app()
+            return
+        end
+        if not open then
+            painted_at_open = painted
+        end
+        if was == nil then
+            log(if on_phone then "the app opens on the phone" else "this VIbe cannot draw on the phone: the app opens beside it")
+        end
+    end
+end)
+vise.events.emit(PHONE, { op = "ask" })
+
+-- Asked again until the plugin answers (it may load after the script).
+local ask_again = 2.0
+local function ask_phone(dt: number)
+    if on_phone ~= nil then
+        return
+    end
+    ask_again -= dt
+    if ask_again <= 0.0 then
+        ask_again = 2.0
+        vise.events.emit(PHONE, { op = "ask" })
     end
 end
 
@@ -1044,20 +1390,17 @@ vise.on_tick(function(dt: number)
     director:tick(dt)
 
     if vise.input.just_pressed(APP_KEY) then
-        if app.visible then
-            app.visible = false
+        if open or app.visible then
+            close_app()
         else
             open_app()
         end
     end
-    if app.visible then
-        local input = app:handle_input()
-        if input == "accept" or input == "left" or input == "right" then
-            refresh_rows() -- a page or a setting changed
-        end
-    end
+    ask_phone(dt)
+    update_app(dt)
 
     if vise.native.available() then
+        update_preview(dt)
         update_character(dt)
         if state.mode == "hosting" or state.mode == "joined" then
             send_me(dt)
@@ -1073,6 +1416,8 @@ vise.ui.on_hud(function()
 end)
 
 vise.on_unload(function()
+    close_app()
+    preview_clear()
     if vise.native.available() then
         back_to_story()
     end

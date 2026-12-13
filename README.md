@@ -11,7 +11,19 @@ installs both.
 
 ## Using it
 
-Open **VIbe Together** on the phone (or press **F7**).
+Open **VIbe Together** on the phone (or press **F7**). With a VIbe that can
+draw on the phone (1.0.3 on), the app opens on the phone's own screen and
+takes the phone's buttons while it is open: d-pad (or arrows) to move,
+left and right to change a setting or the tab, A (Enter) to choose, B
+(Backspace) to go back and, from the tabs, to close it. With an older VIbe
+it opens beside the phone.
+
+The app has two tabs:
+
+- **Lobby**: create, join and run a lobby (below).
+- **Character**: the character you play in lobbies, kept apart from your
+  story character (who waits, hidden, where you left them). Choose body,
+  age and look; the look stands in front of you while you choose.
 
 - **Create a lobby**: pick the player limit (2 to 16) and whether it shows on
   your network, then **Start lobby**. **Copy join code** puts the code on the
@@ -21,7 +33,8 @@ Open **VIbe Together** on the phone (or press **F7**).
   and choose **Join with copied code**. **Leave lobby** takes you back to your
   own game.
 
-The app's screens need `enable_overlay = true` in `vise.ini`.
+Beside the phone, the app's screens need `enable_overlay = true` in
+`vise.ini`.
 
 ## What works in this version
 

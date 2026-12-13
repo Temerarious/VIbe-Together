@@ -14,6 +14,14 @@ ReVIvedMP's `crates/revived-net` (commit 60ea182). The packet header and
 reliable-part layout in `crates/vt-net/src/proto.rs` follow ReVIvedMP's
 protocol v0 design. Each file says what was changed.
 
+## Inter (SIL Open Font License 1.1)
+
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+
+The phone app's screens are drawn in Inter, built into the plugin from
+`plugin/assets/Inter.ttf`. Its licence is `plugin/assets/Inter-OFL.txt`
+(`Inter-OFL.txt` in the release).
+
 ## VISE (MIT)
 
 Copyright (c) 2026 letilav0

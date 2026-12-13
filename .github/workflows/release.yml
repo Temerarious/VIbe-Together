@@ -35,7 +35,7 @@ jobs:
           Copy-Item target/release/vibe_together.dll "$stage/plugins/vibe-together.asi"
           Copy-Item scripts/vibe_together.luau "$stage/scripts/"
           Copy-Item scripts/vibe_together/icon.png "$stage/scripts/vibe_together/"
-          Copy-Item LICENSE, NOTICE.md, README.md $stage
+          Copy-Item LICENSE, NOTICE.md, README.md, plugin/assets/Inter-OFL.txt $stage
           $zip = "VIbe-Together-$version.zip"
           Compress-Archive -Path "$stage/*" -DestinationPath $zip
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()

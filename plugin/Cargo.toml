@@ -15,3 +15,4 @@ vt-net = { path = "../crates/vt-net" }
 vt-lobby = { path = "../crates/vt-lobby" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+fontdue = "0.9"
