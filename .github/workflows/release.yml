@@ -1,11 +1,18 @@
-# A tag v<version> builds the plugin on Windows and publishes the release the
-# VIbe launcher's Mod Store installs: VIbe-Together-<version>.zip, laid out as
-# VISE's folders (plugins\, scripts\), and SHA256SUMS.txt.
+# A tag v<version>, or a release published on GitHub with such a tag, builds
+# the plugin on Windows and attaches what the VIbe launcher's Mod Store
+# installs: VIbe-Together-<version>.zip, laid out as VISE's folders
+# (plugins\, scripts\), and SHA256SUMS.txt.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  release:
+    types: [published]
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -37,4 +44,12 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" "${{ env.ZIP }}" SHA256SUMS.txt --title "VIbe Together ${{ github.ref_name }}" --notes-file README.md
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "${{ env.ZIP }}" SHA256SUMS.txt --clobber
+          } else {
+            gh release create $tag "${{ env.ZIP }}" SHA256SUMS.txt --title "VIbe Together $tag" --notes-file README.md
+          }
