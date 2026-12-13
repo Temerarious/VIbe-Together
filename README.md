@@ -25,6 +25,12 @@ The app has two tabs:
   story character (who waits, hidden, where you left them). Choose body,
   age and look; the look stands in front of you while you choose, and (with
   VIbe 1.0.4 on) shows enlarged, turning, in a window on the phone.
+  - **Wardrobe**: hair, beard, skin tone, top, bottoms, shoes and extras,
+    taken from the looks you browse (each look adds its pieces).
+  - **Body**: height, body fat, muscle, body sliders, skin tone and tattoos,
+    through the body editor that comes with VIbe Together. Height only goes
+    taller than the look's own; while it is on, other people in the world of
+    the same model wear the same body.
 
 - **Create a lobby**: pick the player limit (2 to 16) and whether it shows on
   your network, then **Start lobby**. **Copy join code** puts the code on the
@@ -55,6 +61,13 @@ Windows, Rust (stable):
 `target\release\vibe_together.dll` is the plugin: install it as
 `plugins\vibe-together.asi` beside VISE, and `scripts\vibe_together.luau` with
 `scripts\vibe_together\icon.png` into VISE's `scripts` folder.
+
+The body editor (`plugins\modmee.asi`, `plugins\modmee_core\`) is the
+Modmee Character Editor at the commit named in
+`.github/workflows/release.yml`, with `body/vibe_ext.inc` added and
+`body/modmee.patch` applied; it builds with Visual Studio 2022 (C++) and
+CMake against VISE's SDK headers. Installed separately from the store,
+Modmee would clash with it.
 
 `cargo test` runs the protocol, lobby and plugin tests (real lobbies over
 this PC's loopback).
