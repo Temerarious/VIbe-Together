@@ -1,0 +1,17 @@
+[package]
+name = "vibe-together"
+description = "VIbe Together's VISE plugin: lobbies and other players, bridged to its script"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vibe_together"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+vt-net = { path = "../crates/vt-net" }
+vt-lobby = { path = "../crates/vt-lobby" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
