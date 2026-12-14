@@ -433,6 +433,7 @@ void story_body(const std::string& text)
     g_wear = e.wear;
     g_cc_retry_all = true;  // every slider asked again, as when another character is played
     wd_changed("VIbe Together");
+    g_wd_keep_kick = g_now;  // the wardrobe keeper at once and four times a second, as when F5 closes with a new set
     cc_save();
     logf("vibe together: the story character's body - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds", g_cc_size, g_cc_skin, g_cc_over.size(),
          g_wear.kinds.size());
