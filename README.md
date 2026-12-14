@@ -23,16 +23,19 @@ The app has two tabs:
 - **Lobby**: create, join and run a lobby (below).
 - **Character**: the character you play in lobbies, kept apart from your
   story character (who waits, hidden, where you left them). Choose body,
-  age and look; the look stands where the view shows it whole while you
-  choose, and (with VIbe 1.0.4 on) shows enlarged, turning, in a window on
-  the phone.
-  - **Wardrobe**: every piece of the body editor's catalog (clothes, hats,
-    glasses, jewellery, hair, beards, makeup ...) on any look: choose the
-    kind, then its style and colour.
+  age and preset (short names: $ $$ $$$ are the preset's low, mid and high
+  wealth), or **Surprise me**. While you choose, the preset stands in front
+  of you, turning, seen through a dressing camera of the app's own (on foot
+  only; your own camera setting is not changed, and closing the tab gives
+  the view back). Under the preset, two tabs:
   - **Body**: height, body fat, muscle, body sliders, skin tone and tattoos,
-    through the body editor that comes with VIbe Together. Height only goes
-    taller than the look's own; while it is on, other people in the world of
-    the same model wear the same body.
+    a line each, through the body editor that comes with VIbe Together.
+    Height only goes taller than the preset's own; while it is on, other
+    people in the world of the same model wear the same body.
+  - **Clothing**: a line for each kind of the body editor's catalog (clothes,
+    hats, glasses, jewellery, hair, makeup ...) with what is worn in it, and
+    a colour line under it. Facial hair, beard and brow colour and eyebrows
+    are left out for now: on presets they can make the face invisible.
 
 - **Create a lobby**: pick the player limit (2 to 16) and whether it shows on
   your network, then **Start lobby**. **Copy join code** puts the code on the
