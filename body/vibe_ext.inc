@@ -264,7 +264,7 @@ std::vector<std::pair<int, int>> g_kind_asks;  // kind, from
 
 void send_kind(int kind, int from)
 {
-    std::string is, ss, vs;
+    std::string is, ss, vs, xs;  // xs: each piece's wearers, a digit each (0 anyone, 1 men, 2 women)
     int seen = 0, next = -1;
     std::unordered_map<std::string, int> per;  // tattoos: how many so far at each place
     for (size_t i = 0; i < std::size(wd::PIECES); ++i) {
@@ -295,14 +295,15 @@ void send_kind(int kind, int from)
         const bool first = is.empty();
         const std::string a = (first ? "" : ",") + std::to_string(i), b = (first ? "" : "\n") + entry(style), c = (first ? "" : "\n") + entry(colour);
         // Room for the escaping of the line ends (one more byte each) and the rest of the object.
-        if (is.size() + a.size() + 2 * (ss.size() + vs.size() + b.size() + c.size()) + 160 > VISE_EVENT_MAX_PAYLOAD_BYTES) {
+        if (is.size() + a.size() + 2 * (ss.size() + vs.size() + b.size() + c.size()) + xs.size() + 1 + 170 > VISE_EVENT_MAX_PAYLOAD_BYTES) {
             next = seen - 1;
             break;
         }
         is += a, ss += b, vs += c;
+        xs += static_cast<char>('0' + (p.sex <= 2 ? p.sex : 0));
     }
     const std::string j = "{\"kind\":" + std::to_string(kind) + ",\"from\":" + std::to_string(from) + ",\"next\":" + std::to_string(next) +
-                          ",\"i\":" + quote(is) + ",\"s\":" + quote(ss) + ",\"v\":" + quote(vs) + "}";
+                          ",\"i\":" + quote(is) + ",\"s\":" + quote(ss) + ",\"v\":" + quote(vs) + ",\"x\":" + quote(xs) + "}";
     g_host.emit_event("vibe_together:body_kind", j);
 }
 

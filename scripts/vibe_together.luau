@@ -937,6 +937,24 @@ type KindData = {
     wait: number, -- since the last page came (asked again after 3 s)
 }
 local kind_data: { [number]: KindData } = {}
+-- Who each catalog piece is for, as the editor's lists come (catalog index ->
+-- 0 anyone, 1 men, 2 women; the same numbers as BODIES). A body gets only its
+-- own and anyone's: a woman's piece on a man's body does not stay on (the
+-- game takes it off, the editor dresses them anew - the clothes cycling and the
+-- face going) or shows wrong.
+local piece_sex: { [number]: number } = {}
+
+-- Whether body b (1 man, 2 woman) can wear catalog piece idx; nil while not known.
+local function wearable(b: number, idx: any): boolean?
+    if type(idx) ~= "number" then
+        return true
+    end
+    local x = piece_sex[idx]
+    if x == nil then
+        return nil
+    end
+    return x == 0 or x == b
+end
 
 local function set_dress(b: number, k: number, v: any)
     dress[b][tostring(k)] = v
@@ -975,6 +993,8 @@ local function wardrobe_lines(b: number, lines: { string }, model: string?)
             continue -- kept from an earlier version; not sent (see FACE_KINDS)
         elseif not fits(model, v) then
             continue -- does not stay on this preset
+        elseif wearable(b, v) ~= true then
+            continue -- for the other body, or not known yet (its kind is being fetched)
         elseif v == "none" then
             table.insert(lines, "none " .. tostring(key))
         elseif type(v) == "number" then
@@ -1018,9 +1038,12 @@ vise.events.on("vibe_together:body_kind", function(page)
         return
     end
     local idxs, styles, colours = entries_of(page.i, ","), entries_of(page.s, "\n"), entries_of(page.v, "\n")
+    local sexes = if type(page.x) == "string" then page.x else ""
     for n, idx in ipairs(idxs) do
         local style = styles[n] or ""
-        table.insert(d.i, tonumber(idx) or 0)
+        local i = tonumber(idx) or 0
+        piece_sex[i] = tonumber(string.sub(sexes, n, n)) or 0 -- an editor without the field: anyone
+        table.insert(d.i, i)
         table.insert(d.s, style)
         table.insert(d.v, colours[n] or "")
         if d.of[style] == nil then
@@ -1035,6 +1058,21 @@ vise.events.on("vibe_together:body_kind", function(page)
         ask_kind(k :: number, next_from)
     else
         d.done = true
+        -- Choices saved for a body that cannot wear them (from before the
+        -- wardrobe knew who a piece is for) are dropped.
+        for b = 1, 2 do
+            local dropped = 0
+            for key, v in pairs(dress[b]) do
+                if tonumber(key) == k and wearable(b, v) == false then
+                    dress[b][key] = nil
+                    dropped += 1
+                end
+            end
+            if dropped > 0 then
+                vise.storage.set("oc_dress_" .. b, dress[b])
+                log("dropped a " .. string.lower(BODIES[b]) .. "'s " .. tostring(page.kind) .. " choice made for the other body")
+            end
+        end
         body_rev += 1 -- the rows show the kind now
     end
 end)
@@ -1049,12 +1087,27 @@ end
 
 -- The kind whose pieces are being fetched (one at a time, in the background
 -- while the Clothing tab is open).
-local function fetch_next_kind()
+local function fetch_next_kind(saved_only: boolean?)
     for _, x in ipairs(wardrobe_kinds) do
         local d = kind_data[tonumber(x.k) :: number]
         if d ~= nil and not d.done then
             return -- one on its way
         end
+    end
+    -- First the kinds with choices saved (their pieces are sent only once it
+    -- is known who they are for), then, with the Clothing tab open, the rest.
+    for b = 1, 2 do
+        for key, v in pairs(dress[b]) do
+            local k = tonumber(key)
+            if k ~= nil and type(v) == "number" and kind_data[k] == nil and k ~= WARDROBE_TATTOOS and not FACE_KINDS[k] then
+                kind_data[k] = { i = {}, s = {}, v = {}, styles = {}, of = {}, done = false, wait = 0.0 }
+                ask_kind(k, 0)
+                return
+            end
+        end
+    end
+    if saved_only then
+        return
     end
     for _, x in ipairs(wardrobe_kinds) do
         local k = tonumber(x.k) :: number
@@ -1092,11 +1145,12 @@ local function wardrobe_rows(add, b: number)
             continue
         end
         local kdata = d :: KindData
-        -- The styles and colours that stay on this preset (see misfit).
+        -- The styles and colours for this body that stay on this preset (see
+        -- wearable, misfit).
         local function fitting(style: string): { number }
             local out = {}
             for _, pos in ipairs(kdata.of[style] or {}) do
-                if fits(char_model, kdata.i[pos]) then
+                if fits(char_model, kdata.i[pos]) and wearable(b, kdata.i[pos]) == true then
                     table.insert(out, pos)
                 end
             end
@@ -2371,6 +2425,9 @@ local function update_body(dt: number)
                 ask_kind(k, #d.i)
             end
         end
+    end
+    if #wardrobe_kinds > 0 then
+        fetch_next_kind(true) -- the kinds of saved choices, so their pieces can be sent
     end
     -- Which models wear a body now, and whether the played one is among them.
     local want: { [string]: boolean } = {}
