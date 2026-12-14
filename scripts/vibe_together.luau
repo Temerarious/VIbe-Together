@@ -1871,33 +1871,10 @@ local DOCK_BLOCK: { number } = {
     0x4CF871D0, 0x0F39B3D4, 0x972F8D1E, 0xE8342FF2, 0x580C4473, 0xF1301666, 0xAC4BD4F1, -- phone, radar, wheels, HUD
     0xD9D0E1C0, 0x8FFC75D6, 0xCEFD9220, 0x07CE1E61, 0xF84FA74F, 0xB2F377E8, 0xE30CD707, -- jump .. reload
     0xDE794E3E, 0xDB096B85, 0x06052D11, 0x7DCA9C75, 0xB73BCA77, 0xF19BE385, 0x9469BE68, -- cover .. draw weapon
-    0xCEE12B50, 0x7F8D09B8, 0x9959A6F0, 0xF8982F00, -- special .. lock-on (next / previous weapon: WHEEL)
+    0xCEE12B50, 0xD0842EDF, 0xF78D7337, 0x7F8D09B8, 0x9959A6F0, 0xF8982F00, -- special .. lock-on
     0xF63A17F9, 0x26A18F47, 0x09A92B8B, 0xF6BB7378, 0x424BD2D2, 0xFEFAB9B4, 0x63A0D258, -- lock-on options .. horn
     0x65D24C98, 0x22E0F7E7, 0x9785CE13, 0x889A626F, 0x4D8FB4C1, 0xFDA83190, -- handbrake .. move
 }
--- The mouse wheel: the game reads it as its next / previous weapon actions
--- (VISE ui_kit's list); the app reads them, then keeps them from the game
--- for the frame (no weapon change while choosing).
-local WHEEL_DOWN, WHEEL_UP = 0xD0842EDF, 0xF78D7337
-local wheel_said = false
-local function wheel(): number
-    local d = 0
-    local ok_d, down = pcall(vise.native.call, "PAD::IS_CONTROL_JUST_PRESSED", "i32,u32->b", 0, WHEEL_DOWN)
-    local ok_u, up = pcall(vise.native.call, "PAD::IS_CONTROL_JUST_PRESSED", "i32,u32->b", 0, WHEEL_UP)
-    if ok_d and down == true then
-        d = 1
-    elseif ok_u and up == true then
-        d = -1
-    end
-    pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, WHEEL_DOWN, false)
-    pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, WHEEL_UP, false)
-    if d ~= 0 and not wheel_said then
-        wheel_said = true
-        log("the mouse wheel moves through the list")
-    end
-    return d
-end
-
 local function dock_block()
     for _, h in ipairs(DOCK_BLOCK) do
         pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, h, false)
@@ -2308,11 +2285,71 @@ local function close_app()
     last_screen = ""
 end
 
+-- Putting the phone away when the app opens from it: the app is on the
+-- screen (docked), and the game's own phone button (VISE ui_kit's "phone"
+-- action) is pressed for it, a frame at a time (PAD::SET_CONTROL_VALUE_NEXT_FRAME),
+-- until the game says the phone is down - as the player would close it. Then
+-- the button is kept from the game again (DOCK_BLOCK). Given up after 3 s.
+local PHONE_ACTION = 0x4CF871D0
+local phone_away = { on = false, t = 0.0, presses = 0, gap = 0.0 }
+local function put_phone_away()
+    phone_away = { on = true, t = 0.0, presses = 0, gap = 0.0 }
+end
+-- On each frame while it is under way; true once done (or given up).
+local function phone_away_tick(dt: number): boolean
+    if not phone_away.on then
+        return true
+    end
+    phone_away.t += dt
+    phone_away.gap -= dt
+    local up = phone_up()
+    if up == false and phone_away.presses > 0 then
+        phone_away.on = false
+        log("the phone is put away; VIbe Together is on the screen")
+        return true
+    end
+    if up == nil and phone_away.presses >= 1 then
+        -- The game does not say whether the phone is up: one press only (the
+        -- button opens it as well as closing it).
+        phone_away.on = false
+        return true
+    end
+    if phone_away.t > 3.0 then
+        phone_away.on = false
+        log("the phone did not go away (" .. tostring(phone_away.presses) .. " presses) - close it with its own button; VIbe Together stays on the screen")
+        return true
+    end
+    if phone_away.gap <= 0.0 then
+        -- A press: held one frame, then let go for a few (a new press each time).
+        phone_away.gap = 0.35
+        phone_away.presses += 1
+        pcall(vise.native.call, "PAD::ENABLE_CONTROL_ACTION", "i32,u32,b->", 0, PHONE_ACTION, true)
+        pcall(vise.native.call, "PAD::SET_CONTROL_VALUE_NEXT_FRAME", "i32,u32,f32->b", 0, PHONE_ACTION, 1.0)
+    end
+    return false
+end
+
 -- from_tile: opened from the phone's own tile, so the phone is up whatever
 -- the game says this frame; the app goes on the phone. F7 opens it beside the
 -- phone when the phone is down.
 local function open_app(from_tile: boolean?)
-    if on_phone and (from_tile == true or phone_up() ~= false) then
+    if from_tile == true then
+        -- Opened from the phone: the app goes on the screen, the phone away.
+        vise.events.emit(PHONE, { op = "hide" })
+        app.visible = false
+        open = true
+        docked = true
+        phone_was_up = false
+        opened_for = 0.0
+        checked = true
+        sel = 0
+        browsing = tab == 2
+        last_screen = ""
+        show_screen()
+        put_phone_away()
+        return
+    end
+    if on_phone and phone_up() ~= false then
         app.visible = false
         open = true
         phone_was_up = false
@@ -2348,10 +2385,9 @@ end
 -- title meanwhile).
 local function phone_input()
     local row = if sel > 0 then rows[sel] else nil
-    local w = wheel()
-    if pressed("DOWN", "DPAD_DOWN") or w > 0 then
+    if pressed("DOWN", "DPAD_DOWN") then
         sel = next_row(sel, 1) or sel
-    elseif pressed("UP", "DPAD_UP") or w < 0 then
+    elseif pressed("UP", "DPAD_UP") then
         sel = next_row(sel, -1) or 0
     elseif pressed("LEFT", "DPAD_LEFT") or pressed("RIGHT", "DPAD_RIGHT") then
         local step = if vise.input.just_pressed("LEFT") or vise.input.pad_just_pressed("DPAD_LEFT") then -1 else 1
@@ -2413,7 +2449,7 @@ local function update_app(dt: number)
                 return
             end
         end
-        if docked then
+        if docked and phone_away_tick(dt) then
             dock_block()
         end
         phone_input()
@@ -2545,21 +2581,6 @@ local function update_preview(dt: number)
         return
     end
     local cam = dress_cam_on()
-    if cam and open and not docked then
-        -- The game turns the phone in the hand to whatever camera draws the
-        -- picture (the arm twisted to show it to this one). So the phone is
-        -- put down while the camera is on: the app goes on the screen
-        -- (docked, the same keys), the phone's screen is let go, and the
-        -- character's task (the phone in hand) is ended. The phone's button
-        -- is kept from the game meanwhile (DOCK_BLOCK).
-        docked = true
-        vise.events.emit(PHONE, { op = "hide" })
-        local me = player_ped()
-        if me ~= nil then
-            ncall("TASK::CLEAR_PED_TASKS", "h,b->", me, true)
-        end
-        log("the phone is put down while the camera is on; VIbe Together stays on the screen")
-    end
     local m = cam and open
     if m ~= mirror_on then
         mirror_on = m

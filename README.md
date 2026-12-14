@@ -30,10 +30,10 @@ The app has two tabs:
   me**. While the Character tab is open, a camera of the app's own looks at
   you from the front (on foot only; your own camera setting is not changed,
   and closing the tab gives the view back) and the phone's screen shows large
-  on the right of the screen meanwhile: you put the phone down (the game
-  would turn it to that camera), and the app stays on the screen with the
-  same keys (B on the tabs closes it). **F7** opens it on the screen without
-  the phone. The mouse wheel moves through the list. Turn yourself with **Q / E** or
+  on the right of the screen. Opened from the phone, the app goes on the
+  screen in a phone frame and the phone is put away (the game would turn a
+  phone in hand to that camera); the same keys work (B on the tabs closes
+  it). **F7** opens it the same way. Turn yourself with **Q / E** or
   the right stick. Under the preset, two tabs:
   - **Body**: height, body fat, muscle, body sliders (breasts for a Woman),
     skin tone, skin warmth, wet look, freckles and moles, **Face shape** (head,
