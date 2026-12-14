@@ -656,14 +656,23 @@ local function wardrobe_lines(b: number, lines: { string })
     end
 end
 
+-- The editor sends each list as one string (a script gets an event only with
+-- at most 512 values in it): its entries, cut at `sep`.
+local function entries_of(text: any, sep: string): { string }
+    if type(text) ~= "string" or #text == 0 then
+        return {}
+    end
+    return string.split(text, sep)
+end
+
+-- "<k>|<name>|<count>|<1: hair and the like>" lines.
 local function wardrobe_catalog(cat: any)
     wardrobe_kinds = {}
-    if type(cat.kinds) ~= "table" then
-        return
-    end
-    for _, kd in ipairs(cat.kinds) do
-        if type(kd) == "table" and kd.k ~= WARDROBE_TATTOOS and (tonumber(kd.n) or 0) > 0 then
-            table.insert(wardrobe_kinds, kd)
+    for _, line in ipairs(entries_of(cat.kinds, "\n")) do
+        local f = string.split(line, "|")
+        local k, n = tonumber(f[1]), tonumber(f[3])
+        if k ~= nil and k ~= WARDROBE_TATTOOS and n ~= nil and n > 0 then
+            table.insert(wardrobe_kinds, { k = k, name = f[2] or tostring(k), n = n, hair = f[4] == "1" })
         end
     end
 end
@@ -678,14 +687,15 @@ vise.events.on("vibe_together:body_kind", function(page)
     end
     local k, from = tonumber(page.kind), tonumber(page.from)
     local d = if k ~= nil then kind_data[k] else nil
-    if d == nil or d.done or from ~= #d.i or type(page.i) ~= "table" then
+    if d == nil or d.done or from ~= #d.i then
         return
     end
-    for n, idx in ipairs(page.i) do
-        local style = tostring((page.s or {})[n] or "")
+    local idxs, styles, colours = entries_of(page.i, ","), entries_of(page.s, "\n"), entries_of(page.v, "\n")
+    for n, idx in ipairs(idxs) do
+        local style = styles[n] or ""
         table.insert(d.i, tonumber(idx) or 0)
         table.insert(d.s, style)
-        table.insert(d.v, tostring((page.v or {})[n] or ""))
+        table.insert(d.v, colours[n] or "")
         if d.of[style] == nil then
             d.of[style] = {}
             table.insert(d.styles, style)
@@ -694,7 +704,7 @@ vise.events.on("vibe_together:body_kind", function(page)
     end
     d.wait = 0.0
     local next_from = tonumber(page.next) or -1
-    if next_from >= 0 and #page.i > 0 then
+    if next_from >= 0 and #idxs > 0 then
         ask_kind(k :: number, next_from)
     else
         d.done = true
@@ -932,9 +942,9 @@ local function body_text(b: number): string
             end
         end
     end
-    if type(s.tattoos) == "table" then
-        for _, t in ipairs(s.tattoos) do
-            table.insert(lines, "tattoo " .. tostring(t))
+    if type(s.inks) == "table" then
+        for _, t in ipairs(s.inks) do
+            table.insert(lines, "ink " .. tostring(t))
         end
     end
     wardrobe_lines(b, lines)
@@ -942,27 +952,8 @@ local function body_text(b: number): string
     return table.concat(lines, "\n")
 end
 
--- The catalog's tattoos by place: places = { name }, of = { [name] = { index } }
-local tat_places: { string } = {}
-local tat_of: { [string]: { number } } = {}
-local function sort_tattoos()
-    tat_places, tat_of = {}, {}
-    if body_cat == nil or type(body_cat.tattoos) ~= "table" then
-        return
-    end
-    for i, name in ipairs(body_cat.tattoos) do
-        local place = string.match(tostring(name), "^(.-) %d+$") or tostring(name)
-        if tat_of[place] == nil then
-            tat_of[place] = {}
-            table.insert(tat_places, place)
-        end
-        table.insert(tat_of[place], i - 1) -- the editor counts from 0
-    end
-    table.sort(tat_places)
-end
-
 local function has_tattoo(b: number, t: number): number?
-    local list = shapes[b].tattoos
+    local list = shapes[b].inks
     if type(list) ~= "table" then
         return nil
     end
@@ -1014,19 +1005,29 @@ local function body_rows(add, b: number)
             end
         end
     end
-    if #tat_places > 0 then
-        tat_place = math.clamp(tat_place, 1, #tat_places)
-        local place = tat_places[tat_place]
-        local list = tat_of[place]
+    -- Tattoos: the editor's catalog by body place (several at once).
+    local td = kind_data[WARDROBE_TATTOOS]
+    if td == nil then
+        td = { i = {}, s = {}, v = {}, styles = {}, of = {}, done = false, wait = 0.0 }
+        kind_data[WARDROBE_TATTOOS] = td
+        ask_kind(WARDROBE_TATTOOS, 0)
+    end
+    if not td.done then
+        add({ kind = "info", label = "Loading tattoos…" })
+    elseif #td.styles > 0 then
+        local d = td :: KindData
+        tat_place = math.clamp(tat_place, 1, #d.styles)
+        local place = d.styles[tat_place]
+        local list = d.of[place]
         tat_pick = math.clamp(tat_pick, 1, #list)
         local names = {}
-        for n = 1, #list do
-            names[n] = tostring(n)
+        for n, pos in ipairs(list) do
+            names[n] = d.v[pos] .. (if has_tattoo(b, d.i[pos]) then " •" else "")
         end
         add({
             kind = "choice",
             label = "Tattoo place",
-            choices = tat_places,
+            choices = d.styles,
             value = tat_place,
             on_change = function(v)
                 tat_place, tat_pick = v, 1
@@ -1041,29 +1042,29 @@ local function body_rows(add, b: number)
                 tat_pick = v
             end,
         })
-        local t = list[tat_pick]
+        local t = d.i[list[tat_pick]]
         local at = has_tattoo(b, t)
         add({
             kind = "action",
             label = if at then "Take off this tattoo" else "Put on this tattoo",
             on_select = function()
-                s.tattoos = if type(s.tattoos) == "table" then s.tattoos else {}
+                s.inks = if type(s.inks) == "table" then s.inks else {}
                 local now = has_tattoo(b, t)
                 if now then
-                    table.remove(s.tattoos, now)
-                elseif #s.tattoos < 64 then
-                    table.insert(s.tattoos, t)
+                    table.remove(s.inks, now)
+                elseif #s.inks < 64 then
+                    table.insert(s.inks, t)
                 end
                 save_shape(b)
             end,
         })
-        local count = if type(s.tattoos) == "table" then #s.tattoos else 0
+        local count = if type(s.inks) == "table" then #s.inks else 0
         if count > 0 then
             add({
                 kind = "action",
                 label = "Take off all " .. tostring(count) .. " tattoos",
                 on_select = function()
-                    s.tattoos = nil
+                    s.inks = nil
                     save_shape(b)
                 end,
             })
@@ -1085,12 +1086,12 @@ vise.events.on("vibe_together:body_catalog", function(cat)
         return
     end
     local fresh = body_cat == nil
+    cat.pairs = entries_of(cat.pairs, "\n")
     body_cat = cat
-    sort_tattoos()
     wardrobe_catalog(cat)
     body_rev += 1 -- the rows show what the editor offers
     if fresh then
-        log("the body editor answered: " .. tostring(#(cat.tattoos or {})) .. " tattoos, " .. tostring(#(cat.pairs or {})) .. " body sliders")
+        log("the body editor answered: " .. tostring(#wardrobe_kinds) .. " wardrobe kinds, " .. tostring(#cat.pairs) .. " body sliders")
     end
 end)
 
