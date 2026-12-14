@@ -326,7 +326,306 @@ local AGE_CODES = { { y = true }, { x = true, m = true }, { o = true } }
 
 -- What a model is called on the phone: the words of its name, without the
 -- prefix, the "mixed" fillers and the number.
+-- Short names of the looks, for the phone (made by measuring each in the
+-- phone's font: Inter 20 px, 196 px wide). $ $$ $$$: low, mid, high wealth.
+local LOOK_NAMES: { [string]: string } = {
+    a_f_m_aa_corporate_formal_mixed_high_00 = "Corporate · Formal",
+    a_f_m_aa_touristhigh_mixed_mixed_high_00 = "Tourist High $$$",
+    a_f_o_aa_activewear_casual_mixed_mid_00 = "Activewear · Casual",
+    a_f_o_aa_cyclist_sports_mixed_mid_00 = "Cyclist · Sport $$",
+    a_f_o_aa_genpopretireecasual_mixed_mixed_mid_00 = "Everyday Casual",
+    a_f_o_aa_genpopruralretiree_mixed_mixed_mid_00 = "Everyday Retiree",
+    a_f_o_aa_golfer_sport_mixed_mid_00 = "Golfer · Sport $$",
+    a_f_o_aa_local_swim_mixed_high_00 = "Local · Swim $$$",
+    a_f_o_aa_retiree_swim_mixed_mid_00 = "Retiree · Swim $$",
+    a_f_o_aa_retireebeachlocal_casual_mixed_mid_00 = "Retiree Local Casual",
+    a_f_o_aa_retireebeachwearparty_mixed_mixed_mid_00 = "Retiree Beach Party",
+    a_f_o_aa_retireeparty_mixed_mixed_mid_00 = "Retiree Party $$",
+    a_f_o_aa_retireeparty_swim_mixed_mid_00 = "Retiree Party · Swim",
+    a_f_o_aa_tourist_mixed_mixed_high_00 = "Tourist $$$",
+    a_f_o_aa_tourist_swim_mixed_high_00 = "Tourist · Swim $$$",
+    a_f_o_aa_tourist_swim_mixed_mid_00 = "Tourist · Swim $$",
+    a_f_o_aa_touristinternational_swim_mixed_mid_00 = "Tourist Intl · Swim",
+    a_f_o_beach_00 = "Beach",
+    a_f_x_aa_activewear_casual_mixed_low_00 = "Activewear · Casual",
+    a_f_x_aa_activewear_casual_mixed_mid_00 = "Activewear · Casual",
+    a_f_x_aa_activewear_sport_mixed_mid_00 = "Activewear · Sport",
+    a_f_x_aa_activeweartennis_sport_mixed_mid_00 = "Active Tennis · Sport",
+    a_f_x_aa_artbuyer_mixed_mixed_high_00 = "Art buyer $$$",
+    a_f_x_aa_beachpop_swim_mixed_low_00 = "Beach · Swim $",
+    a_f_x_aa_beachpop_swim_mixed_mid_00 = "Beach · Swim $$",
+    a_f_x_aa_camperrvpark_casual_mixed_mid_00 = "Camper RV park",
+    a_f_x_aa_daywear_casual_mixed_mid_00 = "Daywear · Casual $$",
+    a_f_x_aa_daywearcountryclubcasual_mixed_mixed_high_00 = "Day C.club Casual",
+    a_f_x_aa_daywearcountryclubelegant_mixed_mixed_high_00 = "Day C.club Elegant",
+    a_f_x_aa_daywearelegant_mixed_mixed_high_00 = "Daywear Elegant",
+    a_f_x_aa_entrepreneurbohemian_casual_mixed_mid_00 = "Entrep. Boho Casual",
+    a_f_x_aa_entrepreneurbohemianrefined_mixed_mixed_mid_00 = "Entrep. Refined",
+    a_f_x_aa_genpop_casual_mixed_low_00 = "Everyday · Casual $",
+    a_f_x_aa_genpop_casual_mixed_mid_00 = "Everyday · Casual",
+    a_f_x_aa_genpop_mixed_mixed_mid_02 = "Everyday $$",
+    a_f_x_aa_genpopbasic_mixed_mixed_low_00 = "Everyday Basic $",
+    a_f_x_aa_genpopcountryrural_casual_mixed_mid_00 = "Everyday Rural",
+    a_f_x_aa_genpopfishing_casual_mixed_high_00 = "Everyday Fish",
+    a_f_x_aa_genpopfishing_casual_mixed_mid_00 = "Everyday Fish",
+    a_f_x_aa_genpopfishingrural_casual_mixed_mid_00 = "Everyday Rural",
+    a_f_x_aa_genpopfitness_sport_mixed_mid_00 = "Everyday Fitness",
+    a_f_x_aa_genpoprural_mixed_mixed_mid_00 = "Everyday Rural $$",
+    a_f_x_aa_golfer_sport_mixed_mid_00 = "Golfer · Sport $$",
+    a_f_x_aa_hiker_casual_mixed_mid_00 = "Hiker · Casual $$",
+    a_f_x_aa_hiphop_casual_mixed_mid_00 = "Hip-hop · Casual $$",
+    a_f_x_aa_hiphop_nightlife_mixed_mid_00 = "Hip-hop · Night $$",
+    a_f_x_aa_local_swim_mixed_high_00 = "Local · Swim $$$",
+    a_f_x_aa_local_swim_mixed_mid_00 = "Local · Swim $$",
+    a_f_x_aa_localbeachpop_mixed_mixed_high_00 = "Local Beach $$$",
+    a_f_x_aa_localbeachpop_mixed_mixed_mid_00 = "Local Beach $$",
+    a_f_x_aa_localbeachpop_mixed_mixed_mid_01 = "Local Beach $$",
+    a_f_x_aa_localdaywear_casual_mixed_mid_00 = "Local Day · Casual",
+    a_f_x_aa_localgeneral_swim_mixed_mid_00 = "Local General Swim",
+    a_f_x_aa_localrefined_nightlife_mixed_high_00 = "Local Refined Night",
+    a_f_x_aa_motocrossrace_sport_mixed_mid_00 = "Moto Race · Sport",
+    a_f_x_aa_motorcycleclassic_casual_mixed_mid_00 = "Biker Classic Casual",
+    a_f_x_aa_motorcyclesport_casual_mixed_mid_00 = "Biker Sport · Casual",
+    a_f_x_aa_mountainbiker_sport_mixed_mid_00 = "MTB · Sport $$",
+    a_f_x_aa_mudpark_mixed_mixed_mid_00 = "Mud park $$",
+    a_f_x_aa_mudparkparty_mixed_mixed_mid_00 = "Mud park Party $$",
+    a_f_x_aa_newager_mixed_mixed_mid_00 = "New Age $$",
+    a_f_x_aa_pilothobby_casual_mixed_mid_00 = "Pilot Hobby · Casual",
+    a_f_x_aa_promotergirl_nightlife_mixed_mid_00 = "Promoter Girl · Night",
+    a_f_x_aa_promotergirl_swim_athletic_mid_00 = "Promo Girl · Athletic",
+    a_f_x_aa_recreationalhunters_casual_mixed_mid_00 = "Rec Hunter · Casual",
+    a_f_x_aa_ruralhippie_casual_mixed_low_00 = "Rural Hippie · Casual",
+    a_f_x_aa_ruralsundrenched_swim_mixed_mid_00 = "Rural Sun · Swim $$",
+    a_f_x_aa_rydemedriver_mixed_mixed_mid_00 = "Rydeme Driver $$",
+    a_f_x_aa_rydemepremiumdriver_mixed_mixed_mid_00 = "Rydeme Driver",
+    a_f_x_aa_scubaboat_mixed_mixed_mid_00 = "Scuba Boat $$",
+    a_f_x_aa_scubadiving_mixed_mixed_mid_00 = "Scuba Diving $$",
+    a_f_x_aa_shopping_mixed_mixed_high_00 = "Shopping $$$",
+    a_f_x_aa_speedwaycrowd_casual_mixed_mid_00 = "Speedway Crowd",
+    a_f_x_aa_sportsfan_casual_mixed_mid_00 = "Sports fan · Casual",
+    a_f_x_aa_swampfolk_casual_mixed_low_00 = "Swamp folk · Casual",
+    a_f_x_aa_tourist_casual_mixed_low_00 = "Tourist · Casual $",
+    a_f_x_aa_tourist_mixed_mixed_mid_00 = "Tourist $$",
+    a_f_x_aa_tourist_nightlife_mixed_mid_00 = "Tourist · Night $$",
+    a_f_x_aa_tourist_swim_mixed_high_00 = "Tourist · Swim $$$",
+    a_f_x_aa_touristbeachpop_mixed_mixed_high_00 = "Tourist Beach $$$",
+    a_f_x_aa_touristbeachpop_mixed_mixed_low_00 = "Tourist Beach $",
+    a_f_x_aa_touristbeachpop_mixed_mixed_mid_00 = "Tourist Beach $$",
+    a_f_x_aa_touristbeachrefined_mixed_mixed_high_00 = "Tourist Refined",
+    a_f_x_aa_touristdaywear_casual_mixed_mid_00 = "Tourist Day · Casual",
+    a_f_x_aa_touristdaywear_mixed_mixed_mid_00 = "Tourist Daywear $$",
+    a_f_x_aa_touristgeneral_mixed_mixed_high_00 = "Tourist General $$$",
+    a_f_x_aa_touristinternational_beach_mixed_mid_00 = "Tourist Intl · Beach",
+    a_f_x_aa_touristrevealingdaywear_mixed_mixed_mid_00 = "Tourist Reveal Day",
+    a_f_x_aa_touristshootinglodge_casual_mixed_mid_00 = "Tourist Lodge",
+    a_f_x_aa_touristvacationshopping_mixed_mixed_mid_00 = "Tourist Vacay Shop",
+    a_f_x_aa_trailerpark_mixed_mixed_low_00 = "Trailer park $",
+    a_f_x_aa_trailerparkcity_mixed_mixed_low_00 = "Trailer park City $",
+    a_f_x_aa_tweaker_mixed_mixed_low_00 = "Tweaker $",
+    a_f_x_aa_unstablecity_mixed_mixed_mid_00 = "Unstable City $$",
+    a_f_x_aa_unstablerural_mixed_mixed_mid_00 = "Unstable Rural $$",
+    a_f_x_aa_vagrant_mixed_mixed_low_00 = "Vagrant $",
+    a_f_x_aa_vagrantshirtless_mixed_mixed_low_00 = "Vagrant Shirtless $",
+    a_f_x_aa_watersportslocals_swim_mixed_mid_00 = "Water Local · Swim",
+    a_f_x_aa_watersportstourist_swim_mixed_mid_00 = "Water Tourist · Swim",
+    a_f_x_aa_watersportstouristglam_swim_mixed_mid_00 = "Water Glam Swim",
+    a_f_x_aa_wealthymansion_casual_mixed_mid_00 = "Wealthy Mansion",
+    a_f_x_aa_wealthyoldmoney_mixed_mixed_high_00 = "Wealthy Old money",
+    a_f_x_aa_yachtwear_mixed_mixed_mid_00 = "Yacht $$",
+    a_f_x_aa_yoga_sport_mixed_mid_00 = "Yoga · Sport $$",
+    a_f_x_dodos_rising_00 = "Rising",
+    a_f_y_aa_basketball_casual_mixed_mid_00 = "Basketball · Casual",
+    a_f_y_aa_basketball_sport_mixed_mid_00 = "Basketball · Sport",
+    a_f_y_aa_cyclist_sport_mixed_mid_00 = "Cyclist · Sport $$",
+    a_f_y_aa_eccentricraver_nightlife_mixed_mid_00 = "Eccentric Raver",
+    a_f_y_aa_genpop_casual_mixed_mid_00 = "Everyday · Casual",
+    a_f_y_aa_hiphop_casual_mixed_mid_00 = "Hip-hop · Casual $$",
+    a_f_y_aa_hiphopbeachparty_mixed_mixed_mid_00 = "Hip-hop Party",
+    a_f_y_aa_hipsterarty_casual_mixed_mid_00 = "Hipster Arty · Casual",
+    a_f_y_aa_hypebeast_casual_mixed_high_00 = "Hypebeast · Casual",
+    a_f_y_aa_localnightlife_casual_mixed_mid_00 = "Local Night · Casual",
+    a_f_y_aa_motocrosscity_casual_mixed_mid_00 = "Moto City · Casual",
+    a_f_y_aa_nightlife_casual_mixed_mid_00 = "Night · Casual $$",
+    a_f_y_aa_raver_nightlife_mixed_mid_00 = "Raver · Night $$",
+    a_f_y_aa_skatewear_casual_mixed_mid_00 = "Skater · Casual $$",
+    a_f_y_aa_streetartist_casual_mixed_mid_00 = "Street Artist · Casual",
+    a_f_y_aa_streetwear_casual_mixed_mid_00 = "Streetwear · Casual",
+    a_f_y_aa_sugarbaby_beachpop_mixed_high_00 = "Sugar baby · Beach",
+    a_f_y_aa_sugarbaby_casual_mixed_mid_00 = "Sugar baby · Casual",
+    a_f_y_aa_sugarbaby_nightlife_mixed_mid_00 = "Sugar baby · Night",
+    a_f_y_aa_sugarbaby_sports_mixed_mid_00 = "Sugar baby · Sport",
+    a_f_y_aa_sugarbaby_swim_mixed_high_00 = "Sugar baby · Swim",
+    a_f_y_aa_touristgeneral_mixed_mixed_mid_00 = "Tourist General $$",
+    a_f_y_aa_touristhipster_swim_mixed_mid_00 = "Tourist Hipster Swim",
+    a_f_y_aa_touriststreetglamrefined_mixed_mixed_mid_00 = "Tourist Refined",
+    a_m_m_aa_bigshot_beachpop_mixed_high_00 = "Big shot · Beach",
+    a_m_m_aa_bigshot_nightlife_mixed_high_00 = "Big shot · Night $$$",
+    a_m_m_aa_bigshot_swim_mixed_high_00 = "Big shot · Swim $$$",
+    a_m_m_aa_corporate_formal_mixed_high_00 = "Corporate · Formal",
+    a_m_m_aa_sugardaddy_swim_mixed_high_00 = "Sugar daddy · Swim",
+    a_m_m_aa_sugardaddy_swim_mixed_high_01 = "Sugar daddy · Swim",
+    a_m_m_aa_touristhigh_mixed_mixed_high_00 = "Tourist High $$$",
+    a_m_m_aa_touristhigh_mixed_mixed_high_01 = "Tourist High $$$",
+    a_m_m_myways_00 = "Myways",
+    a_m_m_no_flushers_00 = "Flushers",
+    a_m_o_aa_activewear_casual_mixed_mid_00 = "Activewear · Casual",
+    a_m_o_aa_cyclist_sports_mixed_mid_00 = "Cyclist · Sport $$",
+    a_m_o_aa_genpopretireecasual_mixed_mixed_mid_00 = "Everyday Casual",
+    a_m_o_aa_genpopruralretiree_mixed_mixed_mid_00 = "Everyday Retiree",
+    a_m_o_aa_golfer_sport_mixed_mid_00 = "Golfer · Sport $$",
+    a_m_o_aa_local_swim_mixed_high_00 = "Local · Swim $$$",
+    a_m_o_aa_retiree_swim_mixed_mid_00 = "Retiree · Swim $$",
+    a_m_o_aa_retireebeachlocal_casual_mixed_mid_00 = "Retiree Local Casual",
+    a_m_o_aa_retireebeachwearparty_mixed_mixed_mid_00 = "Retiree Beach Party",
+    a_m_o_aa_retireeparty_mixed_mixed_mid_00 = "Retiree Party $$",
+    a_m_o_aa_retireeparty_swim_mixed_mid_00 = "Retiree Party · Swim",
+    a_m_o_aa_sugardaddy_beachpop_mixed_high_00 = "Sugar daddy Beach",
+    a_m_o_aa_sugardaddy_beachpop_mixed_high_01 = "Sugar daddy Beach",
+    a_m_o_aa_sugardaddy_mixed_mixed_high_00 = "Sugar daddy $$$",
+    a_m_o_aa_sugardaddy_mixed_mixed_high_01 = "Sugar daddy $$$",
+    a_m_o_aa_tourist_mixed_mixed_high_00 = "Tourist $$$",
+    a_m_o_aa_tourist_swim_mixed_high_00 = "Tourist · Swim $$$",
+    a_m_o_aa_tourist_swim_mixed_mid_00 = "Tourist · Swim $$",
+    a_m_o_aa_touristinternational_swim_mixed_mid_00 = "Tourist Intl · Swim",
+    a_m_x_aa_activewear_casual_mixed_low_00 = "Activewear · Casual",
+    a_m_x_aa_activewear_casual_mixed_mid_00 = "Activewear · Casual",
+    a_m_x_aa_activewear_sport_mixed_mid_00 = "Activewear · Sport",
+    a_m_x_aa_activeweartennis_sport_mixed_mid_00 = "Active Tennis · Sport",
+    a_m_x_aa_altfashion_nightlife_mixed_high_00 = "Alt fashion · Night",
+    a_m_x_aa_artbuyer_mixed_mixed_high_00 = "Art buyer $$$",
+    a_m_x_aa_beachpop_swim_mixed_low_00 = "Beach · Swim $",
+    a_m_x_aa_beachpop_swim_mixed_mid_00 = "Beach · Swim $$",
+    a_m_x_aa_camperrvpark_casual_mixed_mid_00 = "Camper RV park",
+    a_m_x_aa_daywear_casual_mixed_mid_00 = "Daywear · Casual $$",
+    a_m_x_aa_daywearcountryclubcasual_mixed_mixed_high_00 = "Day C.club Casual",
+    a_m_x_aa_daywearcountryclubelegant_mixed_mixed_high_00 = "Day C.club Elegant",
+    a_m_x_aa_daywearelegant_mixed_mixed_high_00 = "Daywear Elegant",
+    a_m_x_aa_entrepreneurbohemian_casual_mixed_mid_00 = "Entrep. Boho Casual",
+    a_m_x_aa_entrepreneurbohemianrefined_mixed_mixed_mid_00 = "Entrep. Refined",
+    a_m_x_aa_gay_swim_mixed_mid_00 = "Gay · Swim $$",
+    a_m_x_aa_gaydaywear_casual_mixed_mid_00 = "Gay Day · Casual",
+    a_m_x_aa_genpop_casual_mixed_low_00 = "Everyday · Casual $",
+    a_m_x_aa_genpop_casual_mixed_mid_00 = "Everyday · Casual",
+    a_m_x_aa_genpop_mixed_mixed_mid_02 = "Everyday $$",
+    a_m_x_aa_genpopbasic_mixed_mixed_low_00 = "Everyday Basic $",
+    a_m_x_aa_genpopbeachwearweird_mixed_mixed_mid_00 = "Everyday Weird",
+    a_m_x_aa_genpopcountryrural_casual_mixed_mid_00 = "Everyday Rural",
+    a_m_x_aa_genpopfishing_casual_mixed_high_00 = "Everyday Fish",
+    a_m_x_aa_genpopfishing_casual_mixed_mid_00 = "Everyday Fish",
+    a_m_x_aa_genpopfishingrural_casual_mixed_mid_00 = "Everyday Rural",
+    a_m_x_aa_genpopfitness_sport_mixed_mid_00 = "Everyday Fitness",
+    a_m_x_aa_genpoprural_mixed_mixed_low_00 = "Everyday Rural $",
+    a_m_x_aa_genpoprural_mixed_mixed_mid_00 = "Everyday Rural $$",
+    a_m_x_aa_genpopweird_mixed_mixed_mid_00 = "Everyday Weird $$",
+    a_m_x_aa_gladesmen_casual_mixed_low_00 = "Gladesmen · Casual",
+    a_m_x_aa_golfer_sport_mixed_mid_00 = "Golfer · Sport $$",
+    a_m_x_aa_griffithranch_mixed_mixed_mid_00 = "Ranch $$",
+    a_m_x_aa_hiker_casual_mixed_mid_00 = "Hiker · Casual $$",
+    a_m_x_aa_hiphop_casual_mixed_mid_00 = "Hip-hop · Casual $$",
+    a_m_x_aa_hiphop_nightlife_mixed_mid_00 = "Hip-hop · Night $$",
+    a_m_x_aa_househusbands_casual_mixed_high_00 = "House husband",
+    a_m_x_aa_internationalbros_nightlife_mixed_mid_00 = "Intl Bros · Night $$",
+    a_m_x_aa_local_swim_mixed_high_00 = "Local · Swim $$$",
+    a_m_x_aa_local_swim_mixed_mid_00 = "Local · Swim $$",
+    a_m_x_aa_localbeachpop_mixed_mixed_high_00 = "Local Beach $$$",
+    a_m_x_aa_localbeachpop_mixed_mixed_mid_00 = "Local Beach $$",
+    a_m_x_aa_localbeachpop_mixed_mixed_mid_01 = "Local Beach $$",
+    a_m_x_aa_localdaywear_casual_mixed_mid_00 = "Local Day · Casual",
+    a_m_x_aa_localgeneral_swim_mixed_mid_00 = "Local General Swim",
+    a_m_x_aa_localrevealing_mixed_mixed_mid_00 = "Local Revealing $$",
+    a_m_x_aa_motocrossrace_sport_mixed_mid_00 = "Moto Race · Sport",
+    a_m_x_aa_motorcycleclassic_casual_mixed_mid_00 = "Biker Classic Casual",
+    a_m_x_aa_motorcyclesport_casual_mixed_mid_00 = "Biker Sport · Casual",
+    a_m_x_aa_mountainbiker_sport_mixed_mid_00 = "MTB · Sport $$",
+    a_m_x_aa_mudpark_mixed_mixed_mid_00 = "Mud park $$",
+    a_m_x_aa_mudparkparty_mixed_mixed_mid_00 = "Mud park Party $$",
+    a_m_x_aa_newager_mixed_mixed_mid_00 = "New Age $$",
+    a_m_x_aa_pilothobby_casual_mixed_mid_00 = "Pilot Hobby · Casual",
+    a_m_x_aa_racewayambrosia_sport_mixed_mid_00 = "Raceway Ambrosia",
+    a_m_x_aa_recreationalhunters_casual_mixed_mid_00 = "Rec Hunter · Casual",
+    a_m_x_aa_ruralhippie_casual_mixed_low_00 = "Rural Hippie · Casual",
+    a_m_x_aa_ruralsundrenched_swim_mixed_mid_00 = "Rural Sun · Swim $$",
+    a_m_x_aa_rydemedriver_mixed_mixed_mid_00 = "Rydeme Driver $$",
+    a_m_x_aa_rydemepremiumdriver_mixed_mixed_mid_00 = "Rydeme Driver",
+    a_m_x_aa_scubaboat_mixed_mixed_mid_00 = "Scuba Boat $$",
+    a_m_x_aa_scubadiving_mixed_mixed_mid_00 = "Scuba Diving $$",
+    a_m_x_aa_shopping_mixed_mixed_high_00 = "Shopping $$$",
+    a_m_x_aa_speedwaycrowd_casual_mixed_mid_00 = "Speedway Crowd",
+    a_m_x_aa_sportsfan_casual_mixed_mid_00 = "Sports fan · Casual",
+    a_m_x_aa_streetartist_casual_mixed_mid_00 = "Street Artist · Casual",
+    a_m_x_aa_swampfolk_casual_mixed_low_00 = "Swamp folk · Casual",
+    a_m_x_aa_tourist_casual_mixed_low_00 = "Tourist · Casual $",
+    a_m_x_aa_tourist_mixed_mixed_mid_00 = "Tourist $$",
+    a_m_x_aa_tourist_nightlife_mixed_mid_00 = "Tourist · Night $$",
+    a_m_x_aa_tourist_swim_mixed_high_00 = "Tourist · Swim $$$",
+    a_m_x_aa_tourist_swim_mixed_high_01 = "Tourist · Swim $$$",
+    a_m_x_aa_touristbeachpop_mixed_mixed_high_00 = "Tourist Beach $$$",
+    a_m_x_aa_touristbeachpop_mixed_mixed_low_00 = "Tourist Beach $",
+    a_m_x_aa_touristbeachpop_mixed_mixed_mid_00 = "Tourist Beach $$",
+    a_m_x_aa_touristbeachrefined_mixed_mixed_high_00 = "Tourist Refined",
+    a_m_x_aa_touristbeachrefined_mixed_mixed_high_01 = "Tourist Refined",
+    a_m_x_aa_touristdaywear_casual_mixed_mid_00 = "Tourist Day · Casual",
+    a_m_x_aa_touristdaywear_mixed_mixed_mid_00 = "Tourist Daywear $$",
+    a_m_x_aa_touristinternational_beach_mixed_mid_00 = "Tourist Intl · Beach",
+    a_m_x_aa_touristinternational_swim_mixed_mid_00 = "Tourist Intl · Swim",
+    a_m_x_aa_touristrevealing_mixed_mixed_mid_00 = "Tourist Revealing $$",
+    a_m_x_aa_touristrevealingdaywear_mixed_mixed_mid_00 = "Tourist Reveal Day",
+    a_m_x_aa_touristrevealingdayweargay_mixed_mixed_mid_00 = "Tourist Day Gay",
+    a_m_x_aa_touristshootinglodge_casual_mixed_mid_00 = "Tourist Lodge",
+    a_m_x_aa_touristvacationshopping_mixed_mixed_mid_00 = "Tourist Vacay Shop",
+    a_m_x_aa_trailerpark_mixed_mixed_low_00 = "Trailer park $",
+    a_m_x_aa_trailerparkcity_mixed_mixed_low_00 = "Trailer park City $",
+    a_m_x_aa_trucksurf_mixed_mixed_mid_00 = "Truck surf $$",
+    a_m_x_aa_tweaker_mixed_mixed_low_00 = "Tweaker $",
+    a_m_x_aa_unstablecity_casual_mixed_mid_00 = "Unstable City",
+    a_m_x_aa_unstablerural_mixed_mixed_mid_00 = "Unstable Rural $$",
+    a_m_x_aa_vagrant_mixed_mixed_low_00 = "Vagrant $",
+    a_m_x_aa_vagrantshirtless_mixed_mixed_low_00 = "Vagrant Shirtless $",
+    a_m_x_aa_vicecityphony_beachpop_mixed_high_00 = "Vice City Phony",
+    a_m_x_aa_vicecityphony_mixed_mixed_mid_00 = "Vice City Phony $$",
+    a_m_x_aa_vicecityphony_sports_mixed_mid_00 = "Vice City Phony",
+    a_m_x_aa_vicecityphony_swim_mixed_high_00 = "Vice City Phony",
+    a_m_x_aa_watersportslocals_swim_mixed_mid_00 = "Water Local · Swim",
+    a_m_x_aa_watersportstourist_swim_mixed_mid_00 = "Water Tourist · Swim",
+    a_m_x_aa_watersportstouristglam_swim_mixed_mid_00 = "Water Glam Swim",
+    a_m_x_aa_wealthymansion_casual_mixed_mid_00 = "Wealthy Mansion",
+    a_m_x_aa_wealthyoldmoney_mixed_mixed_high_00 = "Wealthy Old money",
+    a_m_x_aa_yachtwear_mixed_mixed_mid_00 = "Yacht $$",
+    a_m_x_aa_yoga_sport_mixed_mid_00 = "Yoga · Sport $$",
+    a_m_x_dodos_rising_00 = "Rising",
+    a_m_y_aa_basketball_casual_mixed_mid_00 = "Basketball · Casual",
+    a_m_y_aa_basketball_sport_mixed_mid_00 = "Basketball · Sport",
+    a_m_y_aa_clubgay_nightlife_mixed_mid_00 = "Club Gay · Night $$",
+    a_m_y_aa_clubgaycasual_nightlife_mixed_mid_00 = "Club Casual Night",
+    a_m_y_aa_cyclist_sport_mixed_mid_00 = "Cyclist · Sport $$",
+    a_m_y_aa_eccentricraver_nightlife_mixed_mid_00 = "Eccentric Raver",
+    a_m_y_aa_genpop_casual_mixed_mid_00 = "Everyday · Casual",
+    a_m_y_aa_hiphop_casual_mixed_mid_00 = "Hip-hop · Casual $$",
+    a_m_y_aa_hiphopbeachparty_mixed_mixed_mid_00 = "Hip-hop Party",
+    a_m_y_aa_hipsterarty_casual_mixed_mid_00 = "Hipster Arty · Casual",
+    a_m_y_aa_hypebeast_casual_mixed_high_00 = "Hypebeast · Casual",
+    a_m_y_aa_localnightlife_casual_mixed_mid_00 = "Local Night · Casual",
+    a_m_y_aa_motocross_mixed_mixed_low_00 = "Motocross $",
+    a_m_y_aa_motocrosscity_casual_mixed_mid_00 = "Moto City · Casual",
+    a_m_y_aa_nightclubpromoter_mixed_mixed_mid_00 = "Nightclub Promoter",
+    a_m_y_aa_nightlife_casual_mixed_mid_00 = "Night · Casual $$",
+    a_m_y_aa_raver_nightlife_mixed_mid_00 = "Raver · Night $$",
+    a_m_y_aa_skatewear_casual_mixed_mid_00 = "Skater · Casual $$",
+    a_m_y_aa_streetwear_casual_mixed_mid_00 = "Streetwear · Casual",
+    a_m_y_aa_tourist_casual_mixed_mid_00 = "Tourist · Casual $$",
+    a_m_y_aa_touristeuro_nightlife_mixed_mid_00 = "Tourist Euro · Night",
+    a_m_y_aa_touristgeneral_mixed_mixed_mid_00 = "Tourist General $$",
+    a_m_y_aa_touristglam_casual_mixed_mid_00 = "Tourist Glam Casual",
+    a_m_y_aa_touristglamrefined_mixed_mixed_mid_00 = "Tourist Refined",
+    a_m_y_aa_touristhipster_swim_mixed_mid_00 = "Tourist Hipster Swim",
+    a_m_y_skater_01 = "Skater",
+}
+
 local function model_label(model: string): string
+    local short = LOOK_NAMES[model]
+    if short ~= nil then
+        return short
+    end
     local parts = string.split(model, "_")
     local words = {}
     for i = 5, #parts do
@@ -638,7 +937,6 @@ type KindData = {
     wait: number, -- since the last page came (asked again after 3 s)
 }
 local kind_data: { [number]: KindData } = {}
-local w_kind = tonumber(vise.storage.get("oc_wkind")) or 1
 
 local function set_dress(b: number, k: number, v: any)
     dress[b][tostring(k)] = v
@@ -646,9 +944,16 @@ local function set_dress(b: number, k: number, v: any)
     body_rev += 1
 end
 
+-- Kinds that sit on the face. On a look of the world (not a story character)
+-- choosing one takes off parts of the look's own face, and the face can go
+-- invisible; left out until the body editor keeps the face.
+local FACE_KINDS = { [33] = true, [34] = true, [35] = true }
+
 local function wardrobe_lines(b: number, lines: { string })
     for key, v in pairs(dress[b]) do
-        if v == "none" then
+        if FACE_KINDS[tonumber(key) or -1] then
+            continue -- kept from an earlier version; not sent (see FACE_KINDS)
+        elseif v == "none" then
             table.insert(lines, "none " .. tostring(key))
         elseif type(v) == "number" then
             table.insert(lines, "piece " .. tostring(v))
@@ -712,8 +1017,36 @@ vise.events.on("vibe_together:body_kind", function(page)
     end
 end)
 
+-- A catalog name short enough for a row's value.
+local function short_text(t: string, n: number): string
+    if #t <= n then
+        return t
+    end
+    return string.sub(t, 1, n - 1) .. "…"
+end
+
+-- The kind whose pieces are being fetched (one at a time, in the background
+-- while the Clothing tab is open).
+local function fetch_next_kind()
+    for _, x in ipairs(wardrobe_kinds) do
+        local d = kind_data[tonumber(x.k) :: number]
+        if d ~= nil and not d.done then
+            return -- one on its way
+        end
+    end
+    for _, x in ipairs(wardrobe_kinds) do
+        local k = tonumber(x.k) :: number
+        if kind_data[k] == nil and k ~= WARDROBE_TATTOOS and not FACE_KINDS[k] then
+            kind_data[k] = { i = {}, s = {}, v = {}, styles = {}, of = {}, done = false, wait = 0.0 }
+            ask_kind(k, 0)
+            return
+        end
+    end
+end
+
+-- The Clothing tab: a line for each kind, with what is worn in it; a Colour
+-- line under a kind whose piece comes in more than one.
 local function wardrobe_rows(add, b: number)
-    add({ kind = "header", label = "Wardrobe" })
     if body_cat == nil then
         add({ kind = "info", label = "Looking for the body editor…" })
         return
@@ -722,125 +1055,90 @@ local function wardrobe_rows(add, b: number)
         add({ kind = "info", label = "The body editor offers no wardrobe" })
         return
     end
-    w_kind = math.clamp(w_kind, 1, #wardrobe_kinds)
-    local kd = wardrobe_kinds[w_kind]
-    local k = tonumber(kd.k) :: number
-    local names = {}
-    for n, x in ipairs(wardrobe_kinds) do
-        names[n] = (if dress[b][tostring(x.k)] ~= nil then "• " else "") .. tostring(x.name)
-    end
-    add({
-        kind = "choice",
-        label = "Kind",
-        choices = names,
-        value = w_kind,
-        on_change = function(v)
-            w_kind = v
-            vise.storage.set("oc_wkind", v)
-        end,
-    })
-    local d = kind_data[k]
-    if d == nil then
-        d = { i = {}, s = {}, v = {}, styles = {}, of = {}, done = false, wait = 0.0 }
-        kind_data[k] = d
-        ask_kind(k, 0)
-    end
-    if not d.done then
-        add({ kind = "info", label = "Loading " .. tostring(kd.name) .. "…" })
-        return
-    end
-    local cur = dress[b][tostring(k)]
-    -- "None" only where nothing shows that should not: hair and the like,
-    -- and the accessories (hats on), not the main clothes.
-    local none_ok = kd.hair == true or k >= 17
-    local labels = { "Own" }
-    if none_ok then
-        table.insert(labels, "None")
-    end
-    local first = #labels
-    for _, st in ipairs(d.styles) do
-        table.insert(labels, st)
-    end
-    local at, cur_style = 1, nil
-    if cur == "none" and none_ok then
-        at = 2
-    elseif type(cur) == "number" then
-        for p, idx in ipairs(d.i) do
-            if idx == cur then
-                cur_style = d.s[p]
-                at = first + (table.find(d.styles, d.s[p]) or 1)
-                break
-            end
+    fetch_next_kind()
+    for _, kd in ipairs(wardrobe_kinds) do
+        local k = tonumber(kd.k) :: number
+        if k == WARDROBE_TATTOOS or FACE_KINDS[k] then
+            continue
         end
-    end
-    local function wear_style(style: string)
-        local list = d.of[style]
-        if list ~= nil and #list > 0 then
-            set_dress(b, k, d.i[list[1]])
+        local name = tostring(kd.name)
+        local cur = dress[b][tostring(k)]
+        local d = kind_data[k]
+        if d == nil or not d.done then
+            local now = if cur == nil then "Own" elseif cur == "none" then "None" else "Chosen"
+            add({ kind = "choice", label = name, choices = { if d == nil then now else "Loading…" }, value = 1, on_change = function() end })
+            continue
         end
-    end
-    add({
-        kind = "choice",
-        label = "Style",
-        choices = labels,
-        value = at,
-        on_change = function(v)
-            if v == 1 then
-                set_dress(b, k, nil)
-            elseif none_ok and v == 2 then
-                set_dress(b, k, "none")
-            else
-                wear_style(d.styles[v - first])
-            end
-        end,
-    })
-    -- Long lists: a jump by first letter.
-    if #d.styles > 30 then
-        local letters, first_of = {}, {}
-        for _, st in ipairs(d.styles) do
-            local c = string.upper(string.sub(st, 1, 1))
-            if first_of[c] == nil then
-                first_of[c] = st
-                table.insert(letters, c)
-            end
+        local kdata = d :: KindData
+        -- "None" only where nothing shows that should not: hair and the like,
+        -- and the accessories (hats off), not the main clothes.
+        local none_ok = kd.hair == true or k >= 17
+        local labels = { "Own" }
+        if none_ok then
+            table.insert(labels, "None")
         end
-        local now = if cur_style ~= nil then string.upper(string.sub(cur_style, 1, 1)) else nil
-        add({
-            kind = "choice",
-            label = "Jump to",
-            choices = letters,
-            value = (if now ~= nil then table.find(letters, now) else nil) or 1,
-            on_change = function(v)
-                wear_style(first_of[letters[v]])
-            end,
-        })
-    end
-    -- The colours (and versions) of the style worn.
-    if cur_style ~= nil then
-        local list = d.of[cur_style]
-        if list ~= nil and #list > 1 then
-            local colours, pos = {}, 1
-            for n, p in ipairs(list) do
-                local v = d.v[p]
-                colours[n] = if #v > 0 then v else "Standard " .. tostring(n)
-                if d.i[p] == cur then
-                    pos = n
+        local first = #labels
+        for _, st in ipairs(kdata.styles) do
+            table.insert(labels, short_text(st, 18))
+        end
+        local at, cur_style = 1, nil
+        if cur == "none" and none_ok then
+            at = 2
+        elseif type(cur) == "number" then
+            for pos, idx in ipairs(kdata.i) do
+                if idx == cur then
+                    cur_style = kdata.s[pos]
+                    at = first + (table.find(kdata.styles, kdata.s[pos]) or 1)
+                    break
                 end
             end
-            add({
-                kind = "choice",
-                label = "Colour",
-                choices = colours,
-                value = pos,
-                on_change = function(v)
-                    set_dress(b, k, d.i[list[v]])
-                end,
-            })
+        end
+        add({
+            kind = "choice",
+            label = name,
+            choices = labels,
+            value = at,
+            on_change = function(v)
+                if v == 1 then
+                    set_dress(b, k, nil)
+                elseif none_ok and v == 2 then
+                    set_dress(b, k, "none")
+                else
+                    local list = kdata.of[kdata.styles[v - first]]
+                    if list ~= nil and #list > 0 then
+                        set_dress(b, k, kdata.i[list[1]])
+                    end
+                end
+            end,
+        })
+        if cur_style ~= nil then
+            local list = kdata.of[cur_style]
+            if list ~= nil and #list > 1 then
+                local colours, pos = {}, 1
+                for n, p in ipairs(list) do
+                    local v = kdata.v[p]
+                    colours[n] = short_text(if #v > 0 then v else "Standard " .. tostring(n), 18)
+                    if kdata.i[p] == cur then
+                        pos = n
+                    end
+                end
+                add({
+                    kind = "choice",
+                    label = "   " .. name .. " colour",
+                    choices = colours,
+                    value = pos,
+                    on_change = function(v)
+                        set_dress(b, k, kdata.i[list[v]])
+                    end,
+                })
+            end
         end
     end
     local count = 0
-    for _ in pairs(dress[b]) do
-        count += 1
+    for key in pairs(dress[b]) do
+        if not FACE_KINDS[tonumber(key) or -1] then
+            count += 1
+        end
     end
     if count > 0 then
         add({
@@ -962,7 +1260,6 @@ end
 
 -- Rows for the Character tab.
 local function body_rows(add, b: number)
-    add({ kind = "header", label = "Body" })
     if body_cat == nil then
         add({ kind = "info", label = "Looking for the body editor…" })
         add({ kind = "info", label = "Height, shape, skin and tattoos come with VIbe Together's body editor" })
@@ -1228,6 +1525,11 @@ local function players_header()
     return string.format("Players %d / %d", #(state.players or {}), state.max or 0)
 end
 
+-- Under the preset, the edits in two tabs: Body (first, and shown at first)
+-- and Clothing. On the phone they are a strip of tabs in the list.
+local EDIT_TABS = { "Body", "Clothing" }
+local edit_tab = math.clamp(tonumber(vise.storage.get("oc_edit_sub")) or 1, 1, #EDIT_TABS)
+
 local function character_rows(add)
     if #swap.note > 0 then
         add({ kind = "info", label = swap.note })
@@ -1268,7 +1570,7 @@ local function character_rows(add)
     if #models > 0 then
         add({
             kind = "choice",
-            label = "Look",
+            label = "Preset",
             choices = labels,
             value = table.find(models, char_model) or 1,
             on_change = function(v)
@@ -1285,8 +1587,22 @@ local function character_rows(add)
     else
         add({ kind = "info", label = "No looks of this kind in this game" })
     end
-    wardrobe_rows(add, body)
-    body_rows(add, body)
+    add({
+        kind = "choice",
+        subtabs = true, -- a strip of tabs on the phone; a choice row beside it
+        label = "Edit",
+        choices = EDIT_TABS,
+        value = edit_tab,
+        on_change = function(v)
+            edit_tab = v
+            vise.storage.set("oc_edit_sub", v)
+        end,
+    })
+    if edit_tab == 1 then
+        body_rows(add, body)
+    else
+        wardrobe_rows(add, body)
+    end
     add({ kind = "info", label = "Your story character waits where you left them" })
 end
 
@@ -1514,8 +1830,12 @@ end
 local function screen_of()
     local list = {}
     for _, row in ipairs(rows) do
-        local entry = { kind = row.kind, label = row.label }
-        if row.kind == "choice" and type(row.choices) == "table" then
+        local entry: any = { kind = row.kind, label = row.label }
+        if row.subtabs == true and type(row.choices) == "table" then
+            entry.kind = "subtabs"
+            entry.choices = row.choices
+            entry.value = math.max(0, (tonumber(row.value) or 1) - 1)
+        elseif row.kind == "choice" and type(row.choices) == "table" then
             entry.detail = row.choices[row.value]
         elseif type(row.detail) == "string" and #row.detail > 0 then
             entry.detail = row.detail
@@ -1553,7 +1873,7 @@ local function show_screen()
     -- Said again only when it changed (the plugin draws it each time).
     local key = string.format("%d|%d|%d|%s", tab, sel, #rows, tostring(screen.banner))
     for _, r in ipairs(screen.rows) do
-        key ..= "|" .. r.label .. "|" .. tostring(r.detail) .. "|" .. tostring(r.on)
+        key ..= "|" .. r.label .. "|" .. tostring(r.detail) .. "|" .. tostring(r.on) .. "|" .. tostring(r.value)
     end
     if key ~= last_screen then
         last_screen = key
@@ -1571,8 +1891,11 @@ local function close_app()
     last_screen = ""
 end
 
-local function open_app()
-    if on_phone and phone_up() ~= false then
+-- from_tile: opened from the phone's own tile, so the phone is up whatever
+-- the game says this frame; the app goes on the phone. F7 opens it beside the
+-- phone when the phone is down.
+local function open_app(from_tile: boolean?)
+    if on_phone and (from_tile == true or phone_up() ~= false) then
         app.visible = false
         open = true
         phone_was_up = false
@@ -1712,84 +2035,115 @@ local function preview_clear()
     preview.away_for = 0.0
 end
 
--- First person while the tab is open (follow camera view mode 4); back to
--- third person (1) when it closes, only if we switched it.
-local fp = { forced = false, tries = 0, wait = 0.0, said = false }
+-- The dressing camera: while the Character tab is open and the player is on
+-- foot, the app shows the look through a camera of its own (as a character
+-- creator does), just in front of the player and aimed at the look, head to
+-- toe. The player's own camera setting is never touched: closing the tab,
+-- getting into a vehicle or the script stopping hands the view straight back
+-- to the game's camera. The player holds still meanwhile.
+local DRESS_CAM = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
+local ROT_ORDER_ZYX = 2
+local dress_cam = { handle = nil :: number?, frozen = nil :: any, failed = 0.0, said = false }
 
-local function first_person_active(): boolean
-    local ok, on = ncall("CAMERA::IS_FIRST_PERSON_CAMERA_ACTIVE", "->b")
-    return ok and on == true
-end
-
-local function first_person_tick(dt: number)
-    if first_person_active() then
-        if fp.forced and not fp.said then
-            fp.said = true
-            log("the view is first person while you choose")
+local function dress_cam_off()
+    if dress_cam.handle ~= nil then
+        local cam = dress_cam.handle :: number
+        dress_cam.handle = nil
+        pcall(vise.native.call, "CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, true, 250, true, false, 0)
+        local ok, exists = pcall(vise.native.call, "CAMERA::DOES_CAM_EXIST", "i32->b", cam)
+        if ok and exists then
+            pcall(vise.native.call, "CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, false)
+            pcall(vise.native.call, "CAMERA::DESTROY_CAM", "i32,b->", cam, false)
         end
-        return
+        log("the dressing camera is off; the game's camera is back")
     end
-    fp.wait -= dt
-    if fp.wait > 0.0 then
-        return
-    end
-    if fp.tries >= 3 then
-        if not fp.said then
-            fp.said = true
-            log("could not switch the view to first person (the game kept its own)")
-        end
-        return
-    end
-    fp.tries += 1
-    fp.wait = 0.5
-    local ok, err = ncall("CAMERA::SET_FOLLOW_PED_CAM_VIEW_MODE", "i32->", 4)
-    if ok then
-        fp.forced = true
-    else
-        log("first person: " .. tostring(err))
+    if dress_cam.frozen ~= nil then
+        pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", dress_cam.frozen, false)
+        dress_cam.frozen = nil
     end
 end
 
-local function first_person_end()
-    if fp.forced then
-        ncall("CAMERA::SET_FOLLOW_PED_CAM_VIEW_MODE", "i32->", 1)
-        log("the view is back to third person")
-    end
-    fp.forced = false
-    fp.tries = 0
-    fp.wait = 0.0
-    fp.said = false
-end
+vise.on_unload(function()
+    dress_cam_off()
+end)
 
--- The spot PREVIEW_DIST in front of the camera on screen, at the player's
--- height, and a heading facing the camera. The player's own heading if the
--- camera cannot be read.
-local function spot_ahead(): (number?, number?, number?, number?)
+-- The player's position and heading (radians), on foot; nil otherwise.
+local function player_on_foot(): (number?, number?, number?, number?)
     local me = player_ped()
     if me == nil then
         return nil, nil, nil, nil
     end
-    local ok_p, px, py, pz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-    if not ok_p or type(px) ~= "number" or type(py) ~= "number" or type(pz) ~= "number" then
+    local ok_v, in_car = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", me, false)
+    if not ok_v or in_car == true then
         return nil, nil, nil, nil
     end
-    local ok_c, cx, cy = ncall("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
-    local ok_r, _, _, yaw = ncall("CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", 2)
-    local a: number
-    if ok_c and ok_r and type(cx) == "number" and type(cy) == "number" and type(yaw) == "number" then
-        a = if HEADING_IN_RADIANS then yaw else math.rad(yaw)
-    else
-        local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
-        if not ok_h or type(h) ~= "number" then
-            return nil, nil, nil, nil
-        end
-        cx, cy = px, py
-        a = if HEADING_IN_RADIANS then h else math.rad(h)
+    local ok_p, px, py, pz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
+    local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
+    if not (ok_p and ok_h) or type(px) ~= "number" or type(py) ~= "number" or type(pz) ~= "number" or type(h) ~= "number" then
+        return nil, nil, nil, nil
     end
-    -- Forward for heading a is (-sin a, cos a); facing back toward the camera is a + pi.
-    local x, y = cx - math.sin(a) * PREVIEW_DIST, cy + math.cos(a) * PREVIEW_DIST
-    local facing = a + math.pi
+    return px, py, pz, if HEADING_IN_RADIANS then h else math.rad(h)
+end
+
+-- The spot PREVIEW_DIST in front of the player, and a heading facing them.
+local function spot_ahead(): (number?, number?, number?, number?)
+    local px, py, pz, a = player_on_foot()
+    if px == nil then
+        return nil, nil, nil, nil
+    end
+    local ang = a :: number
+    -- Forward for heading a is (-sin a, cos a); facing back toward the player is a + pi.
+    local x, y = (px :: number) - math.sin(ang) * PREVIEW_DIST, (py :: number) + math.cos(ang) * PREVIEW_DIST
+    local facing = ang + math.pi
     return x, y, pz, if HEADING_IN_RADIANS then facing else math.deg(facing)
+end
+
+-- Keeps the dressing camera on the look (made when first needed).
+local function dress_cam_tick(dt: number, look: string)
+    local px, py, pz = player_on_foot()
+    local ok_l, lx, ly, lz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", look, true)
+    if px == nil or not ok_l or type(lx) ~= "number" or type(ly) ~= "number" or type(lz) ~= "number" then
+        dress_cam_off()
+        return
+    end
+    -- From 0.3 m in front of the player's eyes toward the look, aimed at its middle.
+    local dx, dy = lx - (px :: number), ly - (py :: number)
+    local flat = math.sqrt(dx * dx + dy * dy)
+    if flat < 0.5 then
+        return
+    end
+    local cx, cy, cz = (px :: number) + dx / flat * 0.3, (py :: number) + dy / flat * 0.3, (pz :: number) + 0.55
+    local tz = lz + 0.1
+    local yaw = math.atan2(-(lx - cx), ly - cy)
+    local pitch = math.atan2(tz - cz, flat - 0.3)
+    if dress_cam.handle == nil then
+        if dress_cam.failed > 0.0 then
+            dress_cam.failed -= dt
+            return
+        end
+        local ok, cam = pcall(vise.native.call, "CAMERA::CREATE_CAMERA_WITH_PARAMS", "u32,v3,v3,f32,b,i32->i32", DRESS_CAM, cx, cy, cz, pitch, 0.0, yaw, 55.0, true, ROT_ORDER_ZYX)
+        if not ok or type(cam) ~= "number" or cam == 0 then
+            dress_cam.failed = 5.0
+            if not dress_cam.said then
+                dress_cam.said = true
+                log("could not make the dressing camera: " .. tostring(cam))
+            end
+            return
+        end
+        dress_cam.handle = cam
+        pcall(vise.native.call, "CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, true)
+        pcall(vise.native.call, "CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, true, 250, true, false, 0)
+        local me = player_ped()
+        if me ~= nil then
+            pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", me, true)
+            dress_cam.frozen = me
+        end
+        log("the dressing camera is on")
+        return
+    end
+    local cam = dress_cam.handle :: number
+    pcall(vise.native.call, "CAMERA::SET_CAM_COORD", "i32,v3,b->", cam, cx, cy, cz, false)
+    pcall(vise.native.call, "CAMERA::SET_CAM_ROT", "i32,v3,i32,b->", cam, pitch, 0.0, yaw, ROT_ORDER_ZYX, false)
 end
 
 local function update_preview(dt: number)
@@ -1797,10 +2151,9 @@ local function update_preview(dt: number)
     local want = (open or app.visible) and tab == 2 and char_on and vise.native.available()
     if not want then
         preview_clear()
-        first_person_end()
+        dress_cam_off()
         return
     end
-    first_person_tick(dt)
     local ped = preview.ped
     if ped ~= nil and exists(ped) then
         local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
@@ -1808,6 +2161,7 @@ local function update_preview(dt: number)
             local turn = if HEADING_IN_RADIANS then dt * 0.8 else dt * 0.8 * RAD
             ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
         end
+        dress_cam_tick(dt, ped)
         local x, y, z, facing = spot_ahead()
         local ok_l, lx, ly = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
         if x ~= nil and ok_l and type(lx) == "number" and type(ly) == "number" then
@@ -1824,6 +2178,7 @@ local function update_preview(dt: number)
         end
     elseif ped ~= nil then
         log("the look " .. tostring(preview.model) .. " was removed by the game; showing it again")
+        dress_cam_off()
         preview_clear()
     end
     if preview.failed ~= nil then
@@ -1971,7 +2326,7 @@ local function add_tile(dt: number)
         label = "VIbe Together",
         icon_path = "vibe_together/icon.png",
         on_open = function()
-            open_app()
+            open_app(true)
         end,
     })
     if type(id) == "number" then

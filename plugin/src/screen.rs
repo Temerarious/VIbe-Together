@@ -12,7 +12,7 @@ pub const HEIGHT: usize = 1024;
 
 /// A row the player can move to (the others are headings and notes).
 fn choosable(kind: &str) -> bool {
-    matches!(kind, "action" | "toggle" | "choice")
+    matches!(kind, "action" | "toggle" | "choice" | "subtabs")
 }
 
 /// What the script puts on the screen.
@@ -43,7 +43,8 @@ pub struct Screen {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Row {
-    /// `action`, `toggle`, `choice`, `header` or `info`.
+    /// `action`, `toggle`, `choice`, `subtabs`, `header` or `info`. `subtabs` is a
+    /// strip of tabs inside the list (◀▶ switches them), drawn apart from the rows.
     pub kind: String,
     pub label: String,
     /// Right-hand text: a choice's value, an action's detail.
@@ -52,6 +53,11 @@ pub struct Row {
     /// A toggle's state.
     #[serde(default)]
     pub on: bool,
+    /// A `subtabs` row's tab names, and the one shown (from 0).
+    #[serde(default)]
+    pub choices: Vec<String>,
+    #[serde(default)]
+    pub value: usize,
 }
 
 type Rgb = [u8; 3];
@@ -63,6 +69,8 @@ const MUTED: Rgb = [0x9A, 0xA1, 0xB2];
 const ACCENT: Rgb = [0x8E, 0x6B, 0xFF];
 const ROW: Rgb = [0x24, 0x29, 0x37];
 const LINE: Rgb = [0x33, 0x39, 0x4A];
+/// The inside of a sub-tab strip: darker than the rows, so it stands apart.
+const STRIP: Rgb = [0x14, 0x16, 0x20];
 
 const MARGIN: i32 = 28;
 const HEADER_Y: i32 = 92;
@@ -244,6 +252,7 @@ impl Painter {
                     self.text(MARGIN + 4, y + 46, 17.0, ACCENT, &row.label.to_uppercase(), w, true);
                     self.fill(MARGIN + 4, y + 58, w - 8, 1, LINE, 255);
                 }
+                "subtabs" => self.subtabs(row, y, w, is_chosen),
                 "info" => {
                     let detail_w = row.detail.as_deref().map_or(0, |d| self.measure(d, 19.0) + 12);
                     self.text(MARGIN + 4, y + 42, 20.0, MUTED, &row.label, w - 8 - detail_w, false);
@@ -289,6 +298,32 @@ impl Painter {
             let bar = (track * fit as i32 / screen.rows.len() as i32).max(24);
             let at = (track - bar) * self.scroll as i32 / (screen.rows.len() - fit) as i32;
             self.round_rect(WIDTH as i32 - 12, top + at, 4, bar, 2, LINE, 255);
+        }
+    }
+
+    /// A strip of tabs in the list: an accent outline (light while chosen)
+    /// around a dark strip, the tab shown filled with the accent, and arrows
+    /// at its ends while chosen.
+    fn subtabs(&mut self, row: &Row, y: i32, w: i32, chosen: bool) {
+        let (x0, y0, h) = (MARGIN, y + 7, ROW_H - 14);
+        let edge = if chosen { TEXT } else { ACCENT };
+        self.round_rect(x0, y0, w, h, h / 2, edge, 255);
+        self.round_rect(x0 + 3, y0 + 3, w - 6, h - 6, (h - 6) / 2, STRIP, 255);
+        let n = row.choices.len().max(1) as i32;
+        let each = (w - 12) / n;
+        for (i, name) in row.choices.iter().enumerate() {
+            let x = x0 + 6 + each * i as i32;
+            let on = i == row.value;
+            if on {
+                self.round_rect(x + 1, y0 + 7, each - 2, h - 14, (h - 14) / 2, ACCENT, 255);
+            }
+            let size = 21.0;
+            let tw = self.measure(name, size).min(each - 12);
+            self.text(x + (each - tw) / 2, y0 + h / 2 + 8, size, if on { TEXT } else { MUTED }, name, each - 12, on);
+        }
+        if chosen && n > 1 {
+            self.text(MARGIN - 18, y0 + h / 2 + 8, 22.0, TEXT, "‹", 20, false);
+            self.text(WIDTH as i32 - MARGIN + 6, y0 + h / 2 + 8, 22.0, TEXT, "›", 20, false);
         }
     }
 
@@ -472,6 +507,23 @@ mod tests {
     }
 
     #[test]
+    fn a_subtab_strip_can_be_chosen_and_shows_its_tab_in_the_accent() {
+        let s: Screen = serde_json::from_str(
+            r#"{"title":"VIbe Together","tabs":["Lobby","Character"],"tab":1,"selected":0,
+                "rows":[{"kind":"subtabs","label":"Edit","choices":["Body","Clothing"],"value":0},
+                        {"kind":"choice","label":"Height","detail":"Own"}]}"#,
+        )
+        .unwrap();
+        assert!(choosable(&s.rows[0].kind));
+        assert_eq!(s.rows[0].choices, ["Body", "Clothing"]);
+        let mut p = Painter::new();
+        let px = p.paint(&s).to_vec();
+        // The strip's dark inside is drawn, and the tab shown in the accent.
+        assert!(px.chunks_exact(4).any(|c| c[..3] == STRIP));
+        assert!(px.chunks_exact(4).any(|c| c[..3] == ACCENT));
+    }
+
+    #[test]
     fn text_too_long_is_cut_with_an_ellipsis() {
         let mut p = Painter::new();
         let cut = p.fitted("a very long name for a lobby that never ends", 20.0, 120);
@@ -500,6 +552,17 @@ mod preview {
               "rows":[{"kind":"toggle","label":"Own character in lobbies","on":true},{"kind":"choice","label":"Body","detail":"Man"},
               {"kind":"choice","label":"Age","detail":"Young"},{"kind":"choice","label":"Look","detail":"skatewear casual"},
               {"kind":"action","label":"Surprise me"},{"kind":"info","label":"Your story character waits where you left them"}],
+              "footer":"↑↓ move   ◀▶ change   A select   B back"}"#),
+            ("subtabs", r#"{"title":"VIbe Together","tabs":["Lobby","Character"],"tab":1,"selected":3,"banner":"Basketball · Casual",
+              "rows":[{"kind":"choice","label":"Body","detail":"Man"},{"kind":"choice","label":"Preset","detail":"Basketball · Casual"},
+              {"kind":"action","label":"Surprise me"},{"kind":"subtabs","label":"Edit","choices":["Body","Clothing"],"value":0},
+              {"kind":"choice","label":"Height","detail":"Own"},{"kind":"choice","label":"Body fat","detail":"+20"},
+              {"kind":"choice","label":"Muscle","detail":"Own"}],
+              "footer":"↑↓ move   ◀▶ change   A select   B back"}"#),
+            ("subtabs_off", r#"{"title":"VIbe Together","tabs":["Lobby","Character"],"tab":1,"selected":4,"banner":"Basketball · Casual",
+              "rows":[{"kind":"choice","label":"Body","detail":"Man"},{"kind":"choice","label":"Preset","detail":"Basketball · Casual"},
+              {"kind":"action","label":"Surprise me"},{"kind":"subtabs","label":"Edit","choices":["Body","Clothing"],"value":1},
+              {"kind":"choice","label":"Shirts","detail":"Own"},{"kind":"choice","label":"Pants","detail":"Cargo"}],
               "footer":"↑↓ move   ◀▶ change   A select   B back"}"#),
             ("tabs", r#"{"title":"VIbe Together","tabs":["Lobby","Character"],"tab":0,
               "rows":[{"kind":"info","label":"Playing as Player"},{"kind":"action","label":"Join a lobby"},{"kind":"action","label":"Create a lobby"}],
