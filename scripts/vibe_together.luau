@@ -1121,19 +1121,25 @@ end
 
 -- The Clothing tab: a line for each kind, with what is worn in it; a Colour
 -- line under a kind whose piece comes in more than one.
-local function wardrobe_rows(add, b: number)
-    if body_cat == nil then
-        add({ kind = "info", label = "Looking for the body editor…" })
-        return
-    end
-    if #wardrobe_kinds == 0 then
-        add({ kind = "info", label = "The body editor offers no wardrobe" })
+-- Hair goes on the Body tab (Hairstyles is where length comes from: there
+-- is no length slider), the rest of the wardrobe on the Clothing tab.
+local HAIR_KINDS = { [31] = true, [32] = true }
+
+-- hair: true for the hair kinds only (Body tab), false for all but them.
+local function wardrobe_rows(add, b: number, hair: boolean?)
+    if body_cat == nil or #wardrobe_kinds == 0 then
+        if hair ~= true then -- the Body tab says it already
+            add({ kind = "info", label = if body_cat == nil then "Looking for the body editor…" else "The body editor offers no wardrobe" })
+        end
         return
     end
     fetch_next_kind()
+    if hair == true then
+        add({ kind = "header", label = "Hair" })
+    end
     for _, kd in ipairs(wardrobe_kinds) do
         local k = tonumber(kd.k) :: number
-        if k == WARDROBE_TATTOOS or FACE_KINDS[k] then
+        if k == WARDROBE_TATTOOS or FACE_KINDS[k] or (HAIR_KINDS[k] == true) ~= (hair == true) then
             continue
         end
         local name = tostring(kd.name)
@@ -1233,6 +1239,9 @@ local function wardrobe_rows(add, b: number)
                 })
             end
         end
+    end
+    if hair == true then
+        return -- the actions for the whole wardrobe are on the Clothing tab
     end
     local count = 0
     for key in pairs(dress[b]) do
@@ -1716,6 +1725,7 @@ local function character_rows(add)
     })
     if edit_tab == 1 then
         body_rows(add, body)
+        wardrobe_rows(add, body, true)
     else
         wardrobe_rows(add, body)
     end
@@ -2133,7 +2143,17 @@ local preview = {
     retry = 0.0,
     away_for = 0.0, -- how long it has been away from its spot in front of the camera
     hand_for = 0.0, -- the slow turn waits this long after a turn by hand
+    body = nil :: string?, -- the body it was shown with
+    check_in = 0.0, -- the body is compared again in this long
+    fresh_in = -1.0, -- shown again from scratch in this long (-1: not due)
 }
+-- A preset's face does not take a change of body live: the body editor puts
+-- skin tone and shape into an appearance already built, and the game shows the
+-- face again only when it builds the appearance anew (the face is there when
+-- the preset first appears, goes with a change, comes back when the game
+-- dresses them anew). So once the body has not changed for this long, the
+-- preset is shown again from scratch, built by the game with its new body.
+local PREVIEW_FRESH_AFTER = 1.0
 -- Turning (radians a second): by hand (Q / E, right stick), and by itself.
 local PREVIEW_HAND_SPEED = 2.2
 local PREVIEW_AUTO_SPEED = 0.8
@@ -2331,6 +2351,24 @@ local function update_preview(dt: number)
                 ViseHelpers.teleport_entity(ped, x :: number, y :: number, z :: number, facing)
             end
         end
+        -- A changed body: shown again from scratch once it settles (see PREVIEW_FRESH_AFTER).
+        preview.check_in -= dt
+        if preview.check_in <= 0.0 and preview.model ~= nil then
+            preview.check_in = 0.3
+            local now = body_text(body_index(preview.model :: string), preview.model)
+            if now ~= preview.body then
+                preview.body = now
+                preview.fresh_in = PREVIEW_FRESH_AFTER
+            end
+        end
+        if preview.fresh_in >= 0.0 then
+            preview.fresh_in -= dt
+            if preview.fresh_in < 0.0 then
+                log("showing the look again so the game builds it, face included, with the new body")
+                preview_clear()
+                return
+            end
+        end
     elseif ped ~= nil then
         log("the look " .. tostring(preview.model) .. " was removed by the game; showing it again")
         dress_cam_off()
@@ -2392,6 +2430,9 @@ local function update_preview(dt: number)
             return
         end
         preview.ped = new_ped
+        preview.body = body_text(body_index(model), model)
+        preview.check_in = 0.3
+        preview.fresh_in = -1.0
         ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", new_ped, true)
         log("the look " .. model .. " is standing in front of you")
     end)
