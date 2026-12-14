@@ -12,6 +12,8 @@
 //   vibe_together:body      {"model":"0x<64-bit model hash>", "body":"<lines>", "player":true}
 //                           an empty body takes it off at once
 //   vibe_together:body_ask  {}  -> vibe_together:body_catalog (what the phone can offer)
+//   vibe_together:body_ask  {"kind":k, "from":n}  -> vibe_together:body_kind: the wardrobe pieces
+//                           of kind k from the n-th on, as many as fit (next: where to go on, -1: done)
 // Body lines:
 //   size <f>          the body's size (taller only: below the person's own it does nothing)
 //   skin <i>          skin tone -100 .. 100
@@ -20,6 +22,9 @@
 //   pair <i> <f>      body slider i of the catalog, -1 .. 1
 //   ctl <hex> <f>     one body control, as the editor's own files have them
 //   tattoo <i>        tattoo i of the catalog (several lines for several)
+//   piece <i>         wardrobe piece i (wd::PIECES): it takes its kind's place on the body
+//   none <k>          wardrobe kind k taken off
+// Every piece goes on every body: the catalog's men / women marks say only who wore it first.
 //
 // Calls come on the script thread (VISE runs event callbacks there), as does the tick.
 // ------------------------------------------------------------------------------------------------
@@ -41,6 +46,7 @@ std::unordered_set<uint64_t> g_player;            // models whose played person 
 std::vector<uint16_t> g_tattoos;                  // the catalog's tattoos: indices into wd::PIECES
 vise_handle_t g_sub_body{}, g_sub_ask{};
 bool g_ask = false;
+void send_kind(int kind, int from);
 
 // The played person of this model wears its edit too (npc_world_tick).
 bool lets_player(uint64_t model) { return model && g_player.count(model) != 0; }
@@ -167,6 +173,13 @@ bool parse(const std::string& text, uint64_t model, NpcEdit& e)
             set(CC_PAIRS[n].m, std::max(v, 0.f)), set(CC_PAIRS[n].l, std::max(-v, 0.f));
         } else if (sscanf(line.c_str(), "ctl %x %f", &id, &v) == 2)
             set(id, v);
+        else if (sscanf(line.c_str(), "piece %d", &n) == 1 && n >= 0 && n < static_cast<int>(std::size(wd::PIECES))) {
+            const int k = wd::PIECES[n].cat;
+            const Item it = wd_arg_item(n);
+            if (k >= 0 && k < WD_N && k != TATTOO_KIND && it.h && e.wear.kinds[k].size() < 8)
+                e.wear.kinds[k].push_back(it);
+        } else if (sscanf(line.c_str(), "none %d", &n) == 1 && n >= 0 && n < WD_N && n != TATTOO_KIND)
+            e.wear.kinds[n].clear();  // empty: that kind taken off
         else if (sscanf(line.c_str(), "tattoo %d", &n) == 1 && n >= 0 && n < static_cast<int>(tattoos().size()) && inked.size() < 64) {
             const Item it = wd_arg_item(tattoos()[static_cast<size_t>(n)]);
             if (it.h && std::find(inked.begin(), inked.end(), it) == inked.end())
@@ -211,6 +224,19 @@ void send_catalog()
         j += (first ? "" : ",") + quote(p.fat ? std::string(p.label) + "*" : p.label);  // * : one of the fat controls
         first = false;
     }
+    j += "],\"kinds\":[";
+    {
+        int count[WD_N] = {};
+        for (const wd::Piece& p : wd::PIECES)
+            if (p.cat < WD_N)
+                ++count[p.cat];
+        bool f = true;
+        for (int k = 0; k < WD_N; ++k) {
+            j += (f ? "" : ",") + std::string("{\"k\":") + std::to_string(k) + ",\"name\":" + quote(wd::CATS[k].name) + ",\"n\":" + std::to_string(count[k]) +
+                 ",\"hair\":" + (wd::CATS[k].group ? "true" : "false") + "}";
+            f = false;
+        }
+    }
     j += "],\"tattoos\":[";
     // Each tattoo by the place it takes, numbered within the place (until the pieces are read: by number).
     std::unordered_map<std::string, int> per;
@@ -238,6 +264,34 @@ void send_catalog()
     g_host.emit_event("vibe_together:body_catalog", j);
 }
 
+// The pieces of one kind, from the from-th on: their catalog index, style and colour.
+std::vector<std::pair<int, int>> g_kind_asks;  // kind, from
+
+void send_kind(int kind, int from)
+{
+    std::string j = "{\"kind\":" + std::to_string(kind) + ",\"from\":" + std::to_string(from) + ",\"i\":[", is, ss, vs;
+    int seen = 0, next = -1;
+    for (size_t i = 0; i < std::size(wd::PIECES); ++i) {
+        const wd::Piece& p = wd::PIECES[i];
+        if (p.cat != kind)
+            continue;
+        if (seen++ < from)
+            continue;
+        const char* n = p.name < std::size(wd::STR) ? wd::STR[p.name] : "";
+        const char* v = p.var && p.var < std::size(wd::STR) ? wd::STR[p.var] : "";
+        const std::string style = n && *n ? n : std::string(wd::CATS[kind].name) + " " + std::to_string(seen);
+        const bool first = is.empty();
+        const std::string a = (first ? "" : ",") + std::to_string(i), b = (first ? "" : ",") + quote(style), c = (first ? "" : ",") + quote(v ? v : "");
+        if (j.size() + is.size() + ss.size() + vs.size() + a.size() + b.size() + c.size() + 64 > VISE_EVENT_MAX_PAYLOAD_BYTES) {
+            next = seen - 1;
+            break;
+        }
+        is += a, ss += b, vs += c;
+    }
+    j += is + "],\"s\":[" + ss + "],\"v\":[" + vs + "],\"next\":" + std::to_string(next) + "}";
+    g_host.emit_event("vibe_together:body_kind", j);
+}
+
 // ---- Events -------------------------------------------------------------------------------------
 void VISE_CALL on_body(void*, vise_str_view_t, vise_str_view_t payload)
 {
@@ -261,7 +315,28 @@ void VISE_CALL on_body(void*, vise_str_view_t, vise_str_view_t payload)
     w.until = g_now + LEASE_S;
 }
 
-void VISE_CALL on_ask(void*, vise_str_view_t, vise_str_view_t) { g_ask = true; }
+int read_int(std::string_view json, std::string_view key, int otherwise)
+{
+    const size_t p = find_value(json, key);
+    if (p == std::string_view::npos)
+        return otherwise;
+    const std::string rest(json.substr(p, 12));
+    char* end = nullptr;
+    const long v = strtol(rest.c_str(), &end, 10);
+    return end == rest.c_str() ? otherwise : static_cast<int>(v);
+}
+
+void VISE_CALL on_ask(void*, vise_str_view_t, vise_str_view_t payload)
+{
+    const std::string_view json(payload.data ? payload.data : "", payload.data ? payload.len : 0);
+    const int kind = read_int(json, "kind", -1);
+    if (kind < 0) {
+        g_ask = true;
+        return;
+    }
+    if (kind < WD_N && g_kind_asks.size() < 8)
+        g_kind_asks.emplace_back(kind, std::max(0, read_int(json, "from", 0)));
+}
 
 void start()
 {
@@ -281,6 +356,9 @@ void tick()
         g_ask = false;
         send_catalog();
     }
+    for (const auto& [kind, from] : g_kind_asks)
+        send_kind(kind, from);
+    g_kind_asks.clear();
     for (auto it = g_wants.begin(); it != g_wants.end();)
         it = it->second.until < g_now ? g_wants.erase(it) : std::next(it);
     std::vector<uint64_t> gone;
@@ -314,8 +392,8 @@ void tick()
         e.gen = ++g_npc_gen;
         g_npc_edits.push_back(e);
         g_put[model] = want.text;
-        logf("vibe together: body for model %016llx%s - size %.3f, skin tone %d %%, %zu body controls, %zu tattoos", static_cast<unsigned long long>(model),
-             want.player ? " (played too)" : "", e.size, e.skin, e.ctl.size(), e.wear.has(TATTOO_KIND) ? e.wear.kinds.at(TATTOO_KIND).size() : size_t(0));
+        logf("vibe together: body for model %016llx%s - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds, %zu tattoos", static_cast<unsigned long long>(model),
+             want.player ? " (played too)" : "", e.size, e.skin, e.ctl.size(), e.wear.kinds.size(), e.wear.has(TATTOO_KIND) ? e.wear.kinds.at(TATTOO_KIND).size() : size_t(0));
     }
 }
 

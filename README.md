@@ -25,8 +25,9 @@ The app has two tabs:
   story character (who waits, hidden, where you left them). Choose body,
   age and look; the look stands in front of you while you choose, and (with
   VIbe 1.0.4 on) shows enlarged, turning, in a window on the phone.
-  - **Wardrobe**: hair, beard, skin tone, top, bottoms, shoes and extras,
-    taken from the looks you browse (each look adds its pieces).
+  - **Wardrobe**: every piece of the body editor's catalog (clothes, hats,
+    glasses, jewellery, hair, beards, makeup ...) on any look: choose the
+    kind, then its style and colour.
   - **Body**: height, body fat, muscle, body sliders, skin tone and tattoos,
     through the body editor that comes with VIbe Together. Height only goes
     taller than the look's own; while it is on, other people in the world of

@@ -606,388 +606,242 @@ local function start_online()
     end)
 end
 
--- The wardrobe ---------------------------------------------------------------
+-- The wardrobe ------------------------------------------------------------------
 --
--- Hair, beard, skin tone and clothes for the online character, mixed from the
--- looks browsed in the Character tab. A look is a set of pieces (the game's
--- outfit items, "0x<variant><item>"), each marked with tags. Each look shown in
--- the tab adds its pieces, by kind, to a pool kept per body. A choice puts one
--- piece of that kind in place of the look's own, or none. Dressing follows
--- VISE's tested route: the piece's own outfit is loaded first
--- (VISE::_REQUEST_MODEL_OUTFIT), then a collection of the look's own pieces
--- with the choices in their place is loaded and put on the ped.
--- Head, eyes and teeth are never taken out: a ped without them loses its head.
+-- Every piece of the body editor's catalog (clothes, hair, beards, makeup,
+-- jewellery ...; tattoos are in the Body section) goes on every look: the
+-- beard of one look on another, a woman's top on a man. The catalog comes
+-- from the editor kind by kind, in pages; a choice is a catalog piece, put on
+-- in its kind's place, or "none" (that kind taken off). Sent to the editor
+-- with the body (see the Body section below).
 
-local WARDROBE = {
-    { key = "hair", label = "Hair", tags = { "hair", "hairstyles" } },
-    { key = "beard", label = "Beard", tags = { "stubble", "beard", "beards", "facialhair" }, none = true, body = 1 },
-    { key = "skin", label = "Skin tone", tags = { "skin" } },
-    { key = "top", label = "Top", tags = { "tops", "tshirts", "bras", "bikini" }, none = true },
-    { key = "bottom", label = "Bottoms", tags = { "bottoms", "shorts", "skirts" } },
-    { key = "shoes", label = "Shoes", tags = { "shoes", "footwear" }, none = true },
-    { key = "extras", label = "Extras", tags = { "accessories", "necklaces", "bracelets", "watches", "piercings" }, none = true },
+local body_cat: any = nil -- the editor's catalog, once it answered
+local body_rev = 0 -- one more with every change the editor must hear of
+local WARDROBE_TATTOOS = 38 -- the editor's tattoo kind (in the Body section)
+
+-- dress[body][kind] = catalog index, or "none"
+local dress = { [1] = {}, [2] = {} }
+for b = 1, 2 do
+    local saved = vise.storage.get("oc_dress_" .. b)
+    if type(saved) == "table" then
+        dress[b] = saved
+    end
+end
+local wardrobe_kinds: { any } = {} -- { k, name, n, hair } from the catalog
+type KindData = {
+    i: { number },
+    s: { string },
+    v: { string },
+    styles: { string },
+    of: { [string]: { number } }, -- style -> positions in i
+    done: boolean,
+    wait: number, -- since the last page came (asked again after 3 s)
 }
-local KEEP_TAGS = { "head", "heads", "eyes", "teeth" }
-local NO_ITEM = "0x0000000000000000"
-local NO_REQUEST = string.rep("\0", 16)
-local POOL_MAX = 24 -- pieces kept per kind and body
-local DRESS_GIVE_UP = 10.0
+local kind_data: { [number]: KindData } = {}
+local w_kind = tonumber(vise.storage.get("oc_wkind")) or 1
 
-local tag_hash: { [string]: number } = {}
-local function tag(name: string): number
-    local h = tag_hash[name]
-    if h == nil then
-        h = vise.joaat(name)
-        tag_hash[name] = h
-    end
-    return h
+local function set_dress(b: number, k: number, v: any)
+    dress[b][tostring(k)] = v
+    vise.storage.set("oc_dress_" .. b, dress[b])
+    body_rev += 1
 end
 
--- What each look's pieces are, by body: pool[body][kind] = { { m, o, i, from } }
-local pool = { [1] = {}, [2] = {} }
-for body = 1, 2 do
-    local saved = vise.storage.get("oc_pool_" .. body)
-    if type(saved) == "table" then
-        pool[body] = saved
-    end
-end
--- The choices, by body: picks[body][kind] = index into the pool, or "none"
-local picks = { [1] = {}, [2] = {} }
-for body = 1, 2 do
-    local saved = vise.storage.get("oc_wear_" .. body)
-    if type(saved) == "table" then
-        picks[body] = saved
-    end
-end
-local wear_rev = 0 -- bumped on every change of choice
-
-local function save_pool(body: number)
-    vise.storage.set("oc_pool_" .. body, pool[body])
-end
-
-local function set_pick(body: number, kind: string, value: any)
-    picks[body][kind] = value
-    vise.storage.set("oc_wear_" .. body, picks[body])
-    wear_rev += 1
-end
-
--- Every piece in a collection.
-local function items_of(c: number): { string }
-    local out = {}
-    for i = 0, 255 do
-        local ok, item = ncall("VISE::_GET_OUTFIT_COLLECTION_ITEM", "i32,i32->u64", c, i)
-        if not ok or item == NO_ITEM then
-            break
+local function wardrobe_lines(b: number, lines: { string })
+    for key, v in pairs(dress[b]) do
+        if v == "none" then
+            table.insert(lines, "none " .. tostring(key))
+        elseif type(v) == "number" then
+            table.insert(lines, "piece " .. tostring(v))
         end
-        table.insert(out, item)
-    end
-    return out
-end
-
-local function new_collection(): number?
-    local ok, c = ncall("MISC::_REQUEST_OUTFIT_COLLECTION", "->i32")
-    if not ok or type(c) ~= "number" or c == -1 then
-        return nil
-    end
-    return c
-end
-
-local function release_collection(c: number?)
-    if c ~= nil then
-        ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "i32->", c)
     end
 end
 
-local function release_request(r: string?)
-    if r ~= nil and r ~= NO_REQUEST then
-        ncall("MISC::_RELEASE_OUTFIT_REQUEST", "h->", r)
+local function wardrobe_catalog(cat: any)
+    wardrobe_kinds = {}
+    if type(cat.kinds) ~= "table" then
+        return
     end
-end
-
--- A piece's kind: a wardrobe key, "keep" (head, eyes, teeth) or "other".
-local kind_of_item: { [string]: string } = {}
-local function kind_of(item: string): string
-    local known = kind_of_item[item]
-    if known ~= nil then
-        return known
-    end
-    local c = new_collection()
-    if c == nil then
-        return "other"
-    end
-    local function has(names: { string }): boolean
-        for _, n in ipairs(names) do
-            local ok_i = ncall("MISC::_INSERT_OUTFIT_COLLECTION_ITEM", "i32,u64->b", c, item)
-            local ok, removed = ncall("MISC::_REMOVE_OUTFIT_COLLECTION_ITEMS_WITH_TAG", "i32,u32->b", c, tag(n))
-            if ok_i and ok and removed == true then
-                return true
-            end
+    for _, kd in ipairs(cat.kinds) do
+        if type(kd) == "table" and kd.k ~= WARDROBE_TATTOOS and (tonumber(kd.n) or 0) > 0 then
+            table.insert(wardrobe_kinds, kd)
         end
-        return false
     end
-    local kind = "other"
-    if has(KEEP_TAGS) then
-        kind = "keep"
+end
+
+local function ask_kind(k: number, from: number)
+    vise.events.emit("vibe_together:body_ask", { kind = k, from = from })
+end
+
+vise.events.on("vibe_together:body_kind", function(page)
+    if type(page) ~= "table" then
+        return
+    end
+    local k, from = tonumber(page.kind), tonumber(page.from)
+    local d = if k ~= nil then kind_data[k] else nil
+    if d == nil or d.done or from ~= #d.i or type(page.i) ~= "table" then
+        return
+    end
+    for n, idx in ipairs(page.i) do
+        local style = tostring((page.s or {})[n] or "")
+        table.insert(d.i, tonumber(idx) or 0)
+        table.insert(d.s, style)
+        table.insert(d.v, tostring((page.v or {})[n] or ""))
+        if d.of[style] == nil then
+            d.of[style] = {}
+            table.insert(d.styles, style)
+        end
+        table.insert(d.of[style], #d.i)
+    end
+    d.wait = 0.0
+    local next_from = tonumber(page.next) or -1
+    if next_from >= 0 and #page.i > 0 then
+        ask_kind(k :: number, next_from)
     else
-        for _, w in ipairs(WARDROBE) do
-            if has(w.tags) then
-                kind = w.key
+        d.done = true
+        body_rev += 1 -- the rows show the kind now
+    end
+end)
+
+local function wardrobe_rows(add, b: number)
+    add({ kind = "header", label = "Wardrobe" })
+    if body_cat == nil then
+        add({ kind = "info", label = "Looking for the body editor…" })
+        return
+    end
+    if #wardrobe_kinds == 0 then
+        add({ kind = "info", label = "The body editor offers no wardrobe" })
+        return
+    end
+    w_kind = math.clamp(w_kind, 1, #wardrobe_kinds)
+    local kd = wardrobe_kinds[w_kind]
+    local k = tonumber(kd.k) :: number
+    local names = {}
+    for n, x in ipairs(wardrobe_kinds) do
+        names[n] = (if dress[b][tostring(x.k)] ~= nil then "• " else "") .. tostring(x.name)
+    end
+    add({
+        kind = "choice",
+        label = "Kind",
+        choices = names,
+        value = w_kind,
+        on_change = function(v)
+            w_kind = v
+            vise.storage.set("oc_wkind", v)
+        end,
+    })
+    local d = kind_data[k]
+    if d == nil then
+        d = { i = {}, s = {}, v = {}, styles = {}, of = {}, done = false, wait = 0.0 }
+        kind_data[k] = d
+        ask_kind(k, 0)
+    end
+    if not d.done then
+        add({ kind = "info", label = "Loading " .. tostring(kd.name) .. "…" })
+        return
+    end
+    local cur = dress[b][tostring(k)]
+    -- "None" only where nothing shows that should not: hair and the like,
+    -- and the accessories (hats on), not the main clothes.
+    local none_ok = kd.hair == true or k >= 17
+    local labels = { "Own" }
+    if none_ok then
+        table.insert(labels, "None")
+    end
+    local first = #labels
+    for _, st in ipairs(d.styles) do
+        table.insert(labels, st)
+    end
+    local at, cur_style = 1, nil
+    if cur == "none" and none_ok then
+        at = 2
+    elseif type(cur) == "number" then
+        for p, idx in ipairs(d.i) do
+            if idx == cur then
+                cur_style = d.s[p]
+                at = first + (table.find(d.styles, d.s[p]) or 1)
                 break
             end
         end
     end
-    release_collection(c)
-    kind_of_item[item] = kind
-    return kind
-end
-
--- What a ped wears now, as its outfit's name and pieces.
-local function read_look(ped: string): (number?, { string }?)
-    local ok_o, outfit = ncall("PED::_GET_EQUIPPED_OUTFIT_FOR_PED", "h->u32", ped)
-    local c = new_collection()
-    if c == nil then
-        return nil, nil
+    local function wear_style(style: string)
+        local list = d.of[style]
+        if list ~= nil and #list > 0 then
+            set_dress(b, k, d.i[list[1]])
+        end
     end
-    local ok = ncall("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,i32->b", ped, c)
-    local items = if ok then items_of(c) else nil
-    release_collection(c)
-    return if ok_o and type(outfit) == "number" and outfit ~= 0 then outfit else nil, items
-end
-
--- Adds a shown look's pieces to its body's pool.
-local function gather(ped: string, model: string): { string }?
-    local outfit, items = read_look(ped)
-    if items == nil or #items == 0 then
-        return nil
-    end
-    if outfit == nil then
-        return items -- its pieces cannot be loaded for others without the outfit's name
-    end
-    local body = body_index(model)
-    local changed = false
-    for _, item in ipairs(items) do
-        local kind = kind_of(item)
-        if kind ~= "keep" and kind ~= "other" then
-            local list = pool[body][kind]
-            if list == nil then
-                list = {}
-                pool[body][kind] = list
+    add({
+        kind = "choice",
+        label = "Style",
+        choices = labels,
+        value = at,
+        on_change = function(v)
+            if v == 1 then
+                set_dress(b, k, nil)
+            elseif none_ok and v == 2 then
+                set_dress(b, k, "none")
+            else
+                wear_style(d.styles[v - first])
             end
-            local seen = false
-            for _, e in ipairs(list) do
-                if e.i == item then
-                    seen = true
-                    break
+        end,
+    })
+    -- Long lists: a jump by first letter.
+    if #d.styles > 30 then
+        local letters, first_of = {}, {}
+        for _, st in ipairs(d.styles) do
+            local c = string.upper(string.sub(st, 1, 1))
+            if first_of[c] == nil then
+                first_of[c] = st
+                table.insert(letters, c)
+            end
+        end
+        local now = if cur_style ~= nil then string.upper(string.sub(cur_style, 1, 1)) else nil
+        add({
+            kind = "choice",
+            label = "Jump to",
+            choices = letters,
+            value = (if now ~= nil then table.find(letters, now) else nil) or 1,
+            on_change = function(v)
+                wear_style(first_of[letters[v]])
+            end,
+        })
+    end
+    -- The colours (and versions) of the style worn.
+    if cur_style ~= nil then
+        local list = d.of[cur_style]
+        if list ~= nil and #list > 1 then
+            local colours, pos = {}, 1
+            for n, p in ipairs(list) do
+                local v = d.v[p]
+                colours[n] = if #v > 0 then v else "Standard " .. tostring(n)
+                if d.i[p] == cur then
+                    pos = n
                 end
             end
-            if not seen and #list < POOL_MAX then
-                table.insert(list, { m = model, o = outfit, i = item, from = model_label(model) })
-                changed = true
-            end
+            add({
+                kind = "choice",
+                label = "Colour",
+                choices = colours,
+                value = pos,
+                on_change = function(v)
+                    set_dress(b, k, d.i[list[v]])
+                end,
+            })
         end
     end
-    if changed then
-        save_pool(body)
+    local count = 0
+    for _ in pairs(dress[b]) do
+        count += 1
     end
-    return items
-end
-
--- Dressing: one job per ped, polled every frame.
-type DressJob = {
-    ped: string,
-    base: { string },
-    want: { [string]: any }, -- kind -> pool entry or "none"
-    step: string,
-    reqs: { string },
-    coll: number?,
-    look: string?,
-    waited: number,
-    done: ((boolean, string?) -> ())?,
-}
-local jobs: { [string]: DressJob } = {}
-local base_of: { [string]: { string } } = {} -- a ped's own pieces, read before it was first dressed
-
-local function end_job(j: DressJob, ok: boolean, why: string?)
-    release_collection(j.coll)
-    for _, r in ipairs(j.reqs) do
-        release_request(r)
-    end
-    jobs[j.ped] = nil
-    if j.done ~= nil then
-        pcall(j.done, ok, why)
-    end
-end
-
--- The choices of a body as the pieces to put on (nil when all are its own).
-local function wanted(body: number): { [string]: any }?
-    local want, any_change = {}, false
-    for _, w in ipairs(WARDROBE) do
-        local p = picks[body][w.key]
-        if p == "none" and w.none then
-            want[w.key] = "none"
-            any_change = true
-        elseif type(p) == "number" then
-            local e = (pool[body][w.key] or {})[p]
-            if e ~= nil then
-                want[w.key] = e
-                any_change = true
-            end
-        end
-    end
-    return if any_change then want else nil
-end
-
--- Dresses a ped of `model` in the choices of its body. Its own pieces are read
--- the first time; later dressing starts again from them.
-local function dress(ped: string, model: string, done: ((boolean, string?) -> ())?)
-    local old = jobs[ped]
-    if old ~= nil then
-        old.done = nil
-        end_job(old, false, "replaced")
-    end
-    if not exists(ped) then
-        return
-    end
-    local base = base_of[ped]
-    if base == nil then
-        local _, items = read_look(ped)
-        if items == nil or #items == 0 then
-            if done then
-                done(false, "could not read the look")
-            end
-            return
-        end
-        base = items
-        base_of[ped] = base
-    end
-    local want = wanted(body_index(model))
-    if want == nil and old == nil and done == nil then
-        return -- nothing chosen and never dressed: the look as it is
-    end
-    local j: DressJob = { ped = ped, base = base, want = want or {}, step = "outfits", reqs = {}, waited = 0.0, done = done }
-    -- The outfits the chosen pieces come from, loaded first.
-    local asked = {}
-    for _, e in pairs(j.want) do
-        if type(e) == "table" then
-            local key = e.m .. ":" .. tostring(e.o)
-            if not asked[key] then
-                asked[key] = true
-                local ok, r = ncall("VISE::_REQUEST_MODEL_OUTFIT", "u64,u32->h", ViseHelpers.model_hash64(e.m), e.o)
-                if ok and type(r) == "string" and r ~= NO_REQUEST then
-                    table.insert(j.reqs, r)
-                end
-            end
-        end
-    end
-    jobs[ped] = j
-end
-
-local function forget_ped(ped: string?)
-    if ped == nil then
-        return
-    end
-    local j = jobs[ped]
-    if j ~= nil then
-        j.done = nil
-        end_job(j, false, "gone")
-    end
-    base_of[ped] = nil
-end
-
-local function dress_step(j: DressJob, dt: number)
-    j.waited += dt
-    if not exists(j.ped) then
-        end_job(j, false, "the character is gone")
-        return
-    end
-    if j.waited > DRESS_GIVE_UP then
-        end_job(j, false, "the clothes did not load in time")
-        return
-    end
-    if j.step == "outfits" then
-        for _, r in ipairs(j.reqs) do
-            local ok, loaded = ncall("MISC::_HAS_OUTFIT_REQUEST_LOADED", "h->b", r)
-            if ok and loaded ~= true then
-                return
-            end
-        end
-        local c = new_collection()
-        if c == nil then
-            end_job(j, false, "no outfit collection free")
-            return
-        end
-        j.coll = c
-        -- The look's own pieces, but for the kinds chosen; then the choices.
-        for _, item in ipairs(j.base) do
-            local kind = kind_of(item)
-            if j.want[kind] == nil then
-                ncall("MISC::_INSERT_OUTFIT_COLLECTION_ITEM", "i32,u64->b", c, item)
-            end
-        end
-        local refused = 0
-        for _, e in pairs(j.want) do
-            if type(e) == "table" then
-                local ok, took = ncall("MISC::_INSERT_OUTFIT_COLLECTION_ITEM", "i32,u64->b", c, e.i)
-                if not ok or took ~= true then
-                    refused += 1
-                end
-            end
-        end
-        if refused > 0 then
-            log(tostring(refused) .. " chosen piece(s) were refused (not loaded)")
-        end
-        local ok_l, loading = ncall("VISE::_LOAD_OUTFIT_COLLECTION", "i32->b", c)
-        if not ok_l or loading ~= true then
-            end_job(j, false, "the game did not take the look")
-            return
-        end
-        j.step = "look"
-    elseif j.step == "look" then
-        if j.look == nil then
-            local ok, look = ncall("MISC::_GET_APPEARANCE_OF_OUTFIT_COLLECTION", "i32->h", j.coll)
-            if not ok or type(look) ~= "string" or look == NO_REQUEST then
-                return
-            end
-            j.look = look
-        end
-        local ok, loaded = ncall("MISC::_HAS_OUTFIT_REQUEST_LOADED", "h->b", j.look)
-        if not ok or loaded ~= true then
-            return
-        end
-        local ok_a = ncall("INVENTORY::_APPLY_INVENTORY_ITEM_TO_PED", "h,h,b->b", j.ped, j.look, false)
-        end_job(j, ok_a, if ok_a then nil else "the look could not be put on")
-    end
-end
-
-local function update_wardrobe(dt: number)
-    for _, j in pairs(jobs) do
-        local ok, err = pcall(dress_step, j, dt)
-        if not ok then
-            log("wardrobe: " .. tostring(err))
-            j.done = nil
-            pcall(end_job, j, false, "error")
-        end
-    end
-end
-
--- The phone's choices for each kind, for a body: labels and the matching picks.
-local function wardrobe_choices(body: number, w): ({ string }, { any })
-    local labels, values = { "Own" }, { "own" }
-    if w.none then
-        table.insert(labels, "None")
-        table.insert(values, "none")
-    end
-    for i, e in ipairs(pool[body][w.key] or {}) do
-        table.insert(labels, tostring(e.from))
-        table.insert(values, i)
-    end
-    return labels, values
-end
-
-local function release_wardrobe()
-    for _, j in pairs(jobs) do
-        j.done = nil
-        pcall(end_job, j, false, "unload")
+    if count > 0 then
+        add({
+            kind = "action",
+            label = "Wear the look's own (" .. tostring(count) .. " changed)",
+            on_select = function()
+                dress[b] = {}
+                vise.storage.set("oc_dress_" .. b, dress[b])
+                body_rev += 1
+            end,
+        })
     end
 end
 
@@ -1003,7 +857,6 @@ end
 local BODY = "vibe_together:body"
 local BODY_LEASE = 5.0 -- sent again this often (the editor lets go after 15 s)
 
-local body_cat: any = nil -- the editor's catalog, once it answered
 local body_ask_in = 0.0
 
 local HEIGHTS = { "Own" }
@@ -1047,7 +900,6 @@ for b = 1, 2 do
         shapes[b] = saved
     end
 end
-local body_rev = 0
 local tat_place = 1 -- the place being browsed in the tab
 local tat_pick = 1 -- the tattoo being browsed there
 
@@ -1085,6 +937,7 @@ local function body_text(b: number): string
             table.insert(lines, "tattoo " .. tostring(t))
         end
     end
+    wardrobe_lines(b, lines)
     table.sort(lines)
     return table.concat(lines, "\n")
 end
@@ -1234,6 +1087,7 @@ vise.events.on("vibe_together:body_catalog", function(cat)
     local fresh = body_cat == nil
     body_cat = cat
     sort_tattoos()
+    wardrobe_catalog(cat)
     body_rev += 1 -- the rows show what the editor offers
     if fresh then
         log("the body editor answered: " .. tostring(#(cat.tattoos or {})) .. " tattoos, " .. tostring(#(cat.pairs or {})) .. " body sliders")
@@ -1249,33 +1103,10 @@ end
 local browsing = false
 
 -- Every frame: keeps the player in the right character.
-local dressed = { ped = nil :: string?, rev = -1, seen = nil :: string?, since = 0.0 } -- the online character's last dressing
 
 local function update_character(dt: number)
     char_dir:tick(dt)
     swap.wait = math.max(0.0, swap.wait - dt)
-    -- The online character in the wardrobe's choices (not while browsing:
-    -- it is dressed once the tab is left, like its look).
-    local online = if swap.stage == "online" then swap.online_ped else nil
-    if dressed.ped ~= nil and dressed.ped ~= online then
-        forget_ped(dressed.ped)
-        dressed.ped, dressed.rev = nil, -1
-    end
-    -- A new body is given a moment to load its own look before it is read.
-    if dressed.seen ~= online then
-        dressed.seen, dressed.since = online, 0.0
-    end
-    dressed.since += dt
-    if online ~= nil and swap.model ~= nil and not browsing and jobs[online] == nil and dressed.since > 1.5
-        and (dressed.ped ~= online or dressed.rev ~= wear_rev) and exists(online) then
-        dressed.ped, dressed.rev = online, wear_rev
-        local model = swap.model :: string
-        dress(online, model, function(ok, why)
-            if not ok and why ~= "replaced" then
-                swap.note = "Your clothes could not be changed: " .. tostring(why)
-            end
-        end)
-    end
     local want = char_on and in_lobby() and swap.failed_model ~= char_model
     if swap.stage == "online" then
         local ped = swap.online_ped
@@ -1454,45 +1285,7 @@ local function character_rows(add)
     else
         add({ kind = "info", label = "No looks of this kind in this game" })
     end
-    -- The wardrobe: pieces from the looks browsed, put on this look.
-    add({ kind = "header", label = "Wardrobe" })
-    local collected = 0
-    for _, w in ipairs(WARDROBE) do
-        if w.body == nil or w.body == body then
-            local wlabels, values = wardrobe_choices(body, w)
-            collected += #wlabels - (if w.none then 2 else 1)
-            local now = picks[body][w.key]
-            local at = 1
-            for i, v in ipairs(values) do
-                if v == now then
-                    at = i
-                end
-            end
-            add({
-                kind = "choice",
-                label = w.label,
-                choices = wlabels,
-                value = at,
-                on_change = function(v)
-                    local pick = values[v]
-                    set_pick(body, w.key, if pick == "own" then nil else pick)
-                end,
-            })
-        end
-    end
-    if collected == 0 then
-        add({ kind = "info", label = "Browse looks above to collect their pieces" })
-    else
-        add({
-            kind = "action",
-            label = "Wear this look's own",
-            on_select = function()
-                for _, w in ipairs(WARDROBE) do
-                    set_pick(body, w.key, nil)
-                end
-            end,
-        })
-    end
+    wardrobe_rows(add, body)
     body_rows(add, body)
     add({ kind = "info", label = "Your story character waits where you left them" })
 end
@@ -1888,32 +1681,109 @@ end
 
 -- The Character tab's model ----------------------------------------------------
 
--- The look being chosen, standing in front of the player and turning.
+-- The look being chosen: it stands in front of the player (where the story
+-- character's own copies stood), facing them and turning, and a camera like
+-- the phone's frames it, whole, on the left of the picture (the phone is held
+-- on the right). The phone's window shows that part of the picture.
 local preview_dir = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 local preview = {
     ped = nil :: string?,
     model = nil :: string?,
     pending = false,
+    pending_for = 0.0,
     failed = nil :: string?,
     retry = 0.0,
-    age = 0.0, -- since it appeared
-    gathered = false, -- its pieces added to the wardrobe
-    rev = -1, -- the wardrobe choices it wears
+    cam = nil :: number?,
+    cam_age = 0.0, -- since the camera took over
+    shown = nil :: string?, -- the model last said to be in view (for the log)
 }
--- A new look's pieces are read once it has had time to load.
-local GATHER_AFTER = 1.0
--- A look that would not spawn is tried again after this long (somewhere else
--- in view, the camera having moved).
+-- A look that would not spawn is tried again after this long.
 local PREVIEW_RETRY = 3.0
+-- A spawn that never answers is given up after this long.
+local PREVIEW_GIVE_UP = 10.0
+-- The camera: this far from the look, this much to its side, at this height
+-- above its middle, with this field of view (degrees).
+local CAM_DISTANCE = 2.9
+local CAM_SIDE = 0.75
+local CAM_RISE = 0.15
+local CAM_FOV = 45.0
+local CAM_HASH = 0x397ED48C -- DEFAULT_ANIMATED_CAMERA (VISE's verified camera type)
+-- Turned off for the session when the game put the phone away as the camera
+-- took over (the look then stands in the open camera's view, as before).
+local camera_off = false
+
+local function preview_camera_off()
+    local cam = preview.cam
+    if cam == nil then
+        return
+    end
+    preview.cam = nil
+    ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, true, 250, true, false, 0)
+    local ok, there = ncall("CAMERA::DOES_CAM_EXIST", "i32->b", cam)
+    if ok and there == true then
+        ncall("CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, false)
+        ncall("CAMERA::DESTROY_CAM", "i32,b->", cam, false)
+    end
+end
 
 local function preview_clear()
-    forget_ped(preview.ped)
+    preview_camera_off()
     if preview.model ~= nil or preview.pending then
         preview_dir:cleanup("delete")
     end
     preview.ped = nil
     preview.model = nil
     preview.pending = false
+    preview.shown = nil
+end
+
+-- Puts the camera in front of the look (on the player's side), a little to
+-- its side so the look stands left of the middle of the picture.
+local function frame_look(ped: string)
+    if camera_off then
+        return
+    end
+    local ok, x, y, z = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+    local me = player_ped()
+    if not ok or me == nil then
+        return
+    end
+    local ok_m, mx, my = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
+    if not ok_m then
+        return
+    end
+    -- From the look toward the player, flat.
+    local tx, ty = mx - x, my - y
+    local len = math.sqrt(tx * tx + ty * ty)
+    if len < 0.01 then
+        return
+    end
+    tx, ty = tx / len, ty / len
+    -- The camera looks along (-tx, -ty); the right of its view is (-ty, tx).
+    local rx, ry = -ty, tx
+    local aim_x, aim_y, aim_z = x + rx * CAM_SIDE, y + ry * CAM_SIDE, z + CAM_RISE
+    local cx, cy, cz = aim_x + tx * CAM_DISTANCE, aim_y + ty * CAM_DISTANCE, aim_z + 0.1
+    local cam = preview.cam
+    if cam == nil then
+        local ok_c, made = ncall("CAMERA::CREATE_CAMERA", "u32,b->i32", CAM_HASH, true)
+        if not ok_c or type(made) ~= "number" or made == 0 then
+            log("the look's camera could not be made: " .. tostring(made))
+            camera_off = true
+            return
+        end
+        cam = made
+        preview.cam = made
+        preview.cam_age = 0.0
+        ncall("CAMERA::SET_CAM_FOV", "i32,f32->", made, CAM_FOV)
+        ncall("CAMERA::SET_CAM_COORD", "i32,v3,b->", made, cx, cy, cz, true)
+        ncall("CAMERA::POINT_CAM_AT_COORD", "i32,v3->", made, aim_x, aim_y, aim_z)
+        ncall("CAMERA::SET_CAM_ACTIVE", "i32,b->", made, true)
+        ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, true, 400, true, false, 0)
+        log("the look's camera took over")
+        return
+    end
+    ncall("CAMERA::SET_CAM_COORD", "i32,v3,b->", cam, cx, cy, cz, false)
+    ncall("CAMERA::POINT_CAM_AT_COORD", "i32,v3->", cam, aim_x, aim_y, aim_z)
 end
 
 -- A world point to 0..1 of the screen, or nil off screen.
@@ -1937,6 +1807,10 @@ local function view_of(ped: string)
     local fx, fy = to_screen(x, y, z - 1.05)
     local hx, hy = to_screen(x, y, z + 0.95)
     if fx == nil or hx == nil or fy == nil or hy == nil then
+        if preview.shown ~= nil then
+            preview.shown = nil
+            log("the look is out of the picture")
+        end
         return
     end
     local tall = math.abs(fy - hy) * 1.12
@@ -1944,6 +1818,10 @@ local function view_of(ped: string)
         return
     end
     local mid_x, mid_y = (fx + hx) / 2, (fy + hy) / 2
+    if preview.shown ~= preview.model then
+        preview.shown = preview.model
+        log(string.format("the look is in the picture at %.2f, %.2f (%.0f%% of its height)", mid_x, mid_y, tall * 100))
+    end
     -- The window is 456 by WINDOW_H on a 512 by 1024 screen; the frame is
     -- about 16:9, so a part `tall` high is this wide to keep the shape.
     local wide = tall * (456 / WINDOW_H) * (9 / 16)
@@ -1954,9 +1832,16 @@ local function update_preview(dt: number)
     preview_dir:tick(dt)
     local want = (open or app.visible) and tab == 2 and char_on and vise.native.available()
     if not want then
+        -- The app closing just as the camera took over: the game put the
+        -- phone away for the camera, so the camera stays off this session.
+        if preview.cam ~= nil and preview.cam_age < 1.5 then
+            camera_off = true
+            log("the phone closed as the look's camera took over: the camera stays off this session")
+        end
         preview_clear()
         return
     end
+    preview.cam_age += dt
     local ped = preview.ped
     if ped ~= nil and exists(ped) then
         local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
@@ -1964,27 +1849,13 @@ local function update_preview(dt: number)
             local turn = if HEADING_IN_RADIANS then dt * 0.8 else dt * 0.8 * RAD
             ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
         end
+        frame_look(ped)
         if open then
             view_of(ped)
         end
-        -- Its pieces into the wardrobe, then it wears the choices.
-        preview.age += dt
-        if preview.age >= GATHER_AFTER and jobs[ped] == nil then
-            if not preview.gathered then
-                preview.gathered = true
-                local model = preview.model
-                if model ~= nil then
-                    local ok_g, items = pcall(gather, ped, model)
-                    if ok_g and items ~= nil then
-                        base_of[ped] = items
-                        refresh_rows()
-                    end
-                end
-            elseif preview.rev ~= wear_rev and preview.model ~= nil then
-                preview.rev = wear_rev
-                dress(ped, preview.model :: string, nil)
-            end
-        end
+    elseif ped ~= nil then
+        log("the look " .. tostring(preview.model) .. " was removed by the game; showing it again")
+        preview_clear()
     end
     if preview.failed ~= nil then
         preview.retry -= dt
@@ -1992,7 +1863,17 @@ local function update_preview(dt: number)
             preview.failed = nil
         end
     end
-    if preview.pending or preview.model == char_model or preview.failed == char_model then
+    if preview.pending then
+        preview.pending_for += dt
+        if preview.pending_for > PREVIEW_GIVE_UP then
+            log("the look " .. tostring(preview.model) .. " did not appear in 10 s; trying again")
+            preview.failed = preview.model
+            preview.retry = PREVIEW_RETRY
+            preview_clear()
+        end
+        return
+    end
+    if preview.model == char_model or preview.failed == char_model then
         return
     end
     preview_clear()
@@ -2001,49 +1882,35 @@ local function update_preview(dt: number)
         return
     end
     local ok, x, y, z = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-    if not ok then
+    local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
+    if not ok or not ok_h then
         return
     end
-    -- In front of the camera, a little to its left (clear of the player and
-    -- the phone in hand), facing it: where the camera sees the whole body.
-    -- The rendered camera is the one on screen (the gameplay camera is the
-    -- fallback). Its rotation's z is the heading, in radians in this build
-    -- like every heading: 0 faces +Y, pi/2 faces -X.
-    local ok_c, cx, cy = ncall("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
-    local ok_r, _, _, yaw = ncall("CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", 2)
-    if not (ok_c and ok_r) then
-        ok_c, cx, cy = ncall("CAMERA::GET_GAMEPLAY_CAM_COORD", "->v3")
-        ok_r, _, _, yaw = ncall("CAMERA::GET_GAMEPLAY_CAM_ROT", "i32->v3", 2)
-    end
-    local px, py, facing
-    if ok_c and ok_r and type(yaw) == "number" and type(cx) == "number" and type(cy) == "number" then
-        local a = if HEADING_IN_RADIANS then yaw else math.rad(yaw)
-        local fx, fy = -math.sin(a), math.cos(a)
-        -- Right of the view is (fy, -fx); 1.1 m to its left.
-        px = cx + fx * 4.2 - fy * 1.1
-        py = cy + fy * 4.2 + fx * 1.1
-        facing = math.atan2(-(cx - px), cy - py) -- toward the camera
-    else
-        local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
-        local rad = if ok_h then (if HEADING_IN_RADIANS then h else h / RAD) else 0.0
-        px, py = x - math.sin(rad) * 2.4, y + math.cos(rad) * 2.4
-        facing = rad + math.pi
-    end
+    -- 2.4 m in front of the player, facing them (as the look first stood).
+    local rad = if HEADING_IN_RADIANS then h else h / RAD
     local model = char_model
     preview.model = model
     preview.pending = true
+    preview.pending_for = 0.0
+    log("showing the look " .. model)
     preview_dir:spawn_async({
         model = ViseHelpers.model_hash64(model),
-        x = px,
-        y = py,
+        x = x - math.sin(rad) * 2.4,
+        y = y + math.cos(rad) * 2.4,
         z = z,
-        heading = if HEADING_IN_RADIANS then facing else facing * RAD,
+        heading = h + (if HEADING_IN_RADIANS then math.pi else 180.0),
         snap_ground = true,
         mission_entity = true,
         block_non_temp_events = true,
         invincible = true,
         tag = "vibe_together_preview",
     }, function(new_ped, err)
+        if preview.model ~= model or not preview.pending then
+            if new_ped ~= nil then
+                preview_dir:delete(new_ped)
+            end
+            return
+        end
         preview.pending = false
         if new_ped == nil then
             log("could not show the look " .. model .. ": " .. tostring(err))
@@ -2052,13 +1919,9 @@ local function update_preview(dt: number)
             preview.model = nil
             return
         end
-        if preview.model ~= model then
-            preview_dir:delete(new_ped)
-            return
-        end
         preview.ped = new_ped
-        preview.age, preview.gathered, preview.rev = 0.0, false, -1
         ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", new_ped, true)
+        log("the look " .. model .. " is standing in front of you")
     end)
 end
 
@@ -2081,6 +1944,15 @@ local function update_body(dt: number)
     end
     if body_cat == nil then
         return
+    end
+    for k, d in pairs(kind_data) do
+        if not d.done then
+            d.wait += dt
+            if d.wait > 3.0 then
+                d.wait = 0.0
+                ask_kind(k, #d.i)
+            end
+        end
     end
     -- Which models wear a body now, and whether the played one is among them.
     local want: { [string]: boolean } = {}
@@ -2263,7 +2135,6 @@ vise.on_tick(function(dt: number)
     if vise.native.available() then
         update_preview(dt)
         update_character(dt)
-        update_wardrobe(dt)
         update_body(dt)
         if state.mode == "hosting" or state.mode == "joined" then
             send_me(dt)
@@ -2279,7 +2150,6 @@ vise.ui.on_hud(function()
 end)
 
 vise.on_unload(function()
-    pcall(release_wardrobe)
     for m in pairs(body_sent.models) do
         pcall(vise.events.emit, BODY, { model = ViseHelpers.model_hash64(m), body = "" })
     end
