@@ -30,14 +30,17 @@ The app has two tabs:
   me**. While the Character tab is open, a camera of the app's own looks at
   you from the front (on foot only; your own camera setting is not changed,
   and closing the tab gives the view back) and the phone's screen shows large
-  on the right of the screen meanwhile, the phone keeping the controls. Turn yourself with **Q / E** or
+  on the right of the screen meanwhile, the phone keeping the controls. Put
+  the phone away to free your hands: the app stays on the screen (B on the
+  tabs closes it). **F7** opens it on the screen without the phone. Turn yourself with **Q / E** or
   the right stick. Under the preset, two tabs:
   - **Body**: height, body fat, muscle, body sliders, skin tone and tattoos,
     a line each, and **Hair**: hairstyle (length comes from the style), hair
     colour, facial hair, its colour and eyebrows.
   - **Clothing**: a line for each kind of the body editor's catalog (clothes,
     hats, glasses, jewellery, makeup ...) with what is worn in it, and a
-    colour line under it. A Man gets men's and anyone's pieces, a Woman
+    colour line under it, and **None** (nothing of that kind: a jacket off,
+    the shirt under it stays). A Man gets men's and anyone's pieces, a Woman
     women's and anyone's.
 
   Your character's own F5 choices are kept aside the first time

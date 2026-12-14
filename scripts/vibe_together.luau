@@ -1186,9 +1186,10 @@ local function wardrobe_rows(add, b: number, hair: boolean?)
         if #shown == 0 and cur == nil then
             continue -- nothing of this kind for this body (a woman's facial hair)
         end
-        -- "None" only where nothing shows that should not: hair and the like,
-        -- and the accessories (hats off), not the main clothes.
-        local none_ok = kd.hair == true or k >= 17
+        -- "None" on every kind: nothing of it worn (a jacket off, the shirt
+        -- under it stays). On the story character's own body, nothing that
+        -- should not shows.
+        local none_ok = true
         local labels = { "Own" }
         if none_ok then
             table.insert(labels, "None")
@@ -1643,6 +1644,26 @@ local app -- the app beside the phone
 -- your hand faces away from it: its screen is drawn large on the right of the
 -- screen (draw_phone_panel), the phone keeping the controls.
 local mirror_on = false
+-- Docked: the app on the screen without the phone - the phone put away while
+-- the Character tab is open (your hands are free: no arm turned to show the
+-- phone to the camera), or opened with F7. The same panel and keys; the game's
+-- own actions are kept from those keys meanwhile (DOCK_BLOCK).
+local docked = false
+-- The game actions VISE's own menus keep from the game (scripts/lib/
+-- ui_kit_game.luau, BLOCK): disabled every frame while docked.
+local DOCK_BLOCK: { number } = {
+    0x4CF871D0, 0x0F39B3D4, 0x972F8D1E, 0xE8342FF2, 0x580C4473, 0xF1301666, 0xAC4BD4F1, -- phone, radar, wheels, HUD
+    0xD9D0E1C0, 0x8FFC75D6, 0xCEFD9220, 0x07CE1E61, 0xF84FA74F, 0xB2F377E8, 0xE30CD707, -- jump .. reload
+    0xDE794E3E, 0xDB096B85, 0x06052D11, 0x7DCA9C75, 0xB73BCA77, 0xF19BE385, 0x9469BE68, -- cover .. draw weapon
+    0xCEE12B50, 0xD0842EDF, 0xF78D7337, 0x7F8D09B8, 0x9959A6F0, 0xF8982F00, -- special .. lock-on
+    0xF63A17F9, 0x26A18F47, 0x09A92B8B, 0xF6BB7378, 0x424BD2D2, 0xFEFAB9B4, 0x63A0D258, -- lock-on options .. horn
+    0x65D24C98, 0x22E0F7E7, 0x9785CE13, 0x889A626F, 0x4D8FB4C1, 0xFDA83190, -- handbrake .. move
+}
+local function dock_block()
+    for _, h in ipairs(DOCK_BLOCK) do
+        pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, h, false)
+    end
+end
 local open = false -- the app on the phone is open
 local on_phone: boolean? = nil -- VIbe can draw on the phone (nil: not heard yet)
 local sel = 0 -- on the phone: 0 the tabs, n the nth row
@@ -2037,8 +2058,11 @@ end
 local function close_app()
     if open then
         open = false
-        vise.events.emit(PHONE, { op = "hide" })
+        if not docked then
+            vise.events.emit(PHONE, { op = "hide" })
+        end
     end
+    docked = false
     app.visible = false
     browsing = false
     last_screen = ""
@@ -2063,9 +2087,17 @@ local function open_app(from_tile: boolean?)
     if not vise.ui.available() then
         log("the app needs enable_overlay = true in vise.ini")
     end
+    -- Docked on the screen: the same panel and keys as on the phone.
+    app.visible = false
+    open = true
+    docked = true
+    phone_was_up = false
+    opened_for = 0.0
+    checked = true -- nothing to ask the phone
+    sel = 0
     browsing = tab == 2
-    app:set_rows(rows_now(true))
-    app.visible = true
+    last_screen = ""
+    show_screen()
 end
 
 local function pressed(key: string, pad: string): boolean
@@ -2113,7 +2145,9 @@ local function phone_input()
         end
     end
     show_screen()
-    vise.events.emit(PHONE, { op = "keep" })
+    if not docked then
+        vise.events.emit(PHONE, { op = "keep" })
+    end
 end
 
 -- Every frame for whichever app is open.
@@ -2124,12 +2158,22 @@ local function update_app(dt: number)
             checked = true
             vise.events.emit(PHONE, { op = "ask" })
         end
-        local up = phone_up()
+        local up = if docked then nil else phone_up()
         if up == true then
             phone_was_up = true
         elseif up == false and phone_was_up then
-            close_app() -- the phone was put away
-            return
+            if tab == 2 and char_on then
+                -- Put away while choosing: the app stays, on the screen.
+                docked = true
+                vise.events.emit(PHONE, { op = "hide" })
+                log("the phone is away: VIbe Together stays on the screen (B on the tabs closes it)")
+            else
+                close_app() -- the phone was put away
+                return
+            end
+        end
+        if docked then
+            dock_block()
         end
         phone_input()
     elseif app.visible then
@@ -2752,12 +2796,18 @@ local function draw_phone_panel()
         local fw = pmeasure(screen.footer, 18)
         ptext((P_W - fw) / 2, P_FOOTER_Y, 18, P_MUTED, screen.footer)
     end
+    if not docked then
+        -- Under the phone: the phone in your hand can go.
+        local hint = "Put the phone away to free your hands - this stays"
+        local hw = pmeasure(hint, 19)
+        ptext((P_W - hw) / 2, P_H + 86, 19, P_TEXT, hint)
+    end
 end
 
 vise.ui.on_hud(function()
     if app.visible then
         app:draw()
-    elseif mirror_on and open then
+    elseif open and (docked or mirror_on) then
         draw_phone_panel()
     end
 end)
