@@ -949,10 +949,32 @@ end
 -- invisible; left out until the body editor keeps the face.
 local FACE_KINDS = { [33] = true, [34] = true, [35] = true }
 
-local function wardrobe_lines(b: number, lines: { string })
+-- Pieces that do not stay on a preset (the body editor tells: the game keeps
+-- taking them off, and the editor kept dressing the preset anew - the clothes
+-- cycling, the face going meanwhile): misfit[model]["index"] = true. Not sent
+-- for that preset, and not offered on it. Kept between games.
+local misfit: { [string]: { [string]: boolean } } = {}
+do
+    local saved = vise.storage.get("oc_misfit")
+    if type(saved) == "table" then
+        misfit = saved
+    end
+end
+
+local function fits(model: string?, idx: any): boolean
+    if model == nil or type(idx) ~= "number" then
+        return true
+    end
+    local m = misfit[model]
+    return m == nil or m[tostring(idx)] ~= true
+end
+
+local function wardrobe_lines(b: number, lines: { string }, model: string?)
     for key, v in pairs(dress[b]) do
         if FACE_KINDS[tonumber(key) or -1] then
             continue -- kept from an earlier version; not sent (see FACE_KINDS)
+        elseif not fits(model, v) then
+            continue -- does not stay on this preset
         elseif v == "none" then
             table.insert(lines, "none " .. tostring(key))
         elseif type(v) == "number" then
@@ -1070,6 +1092,22 @@ local function wardrobe_rows(add, b: number)
             continue
         end
         local kdata = d :: KindData
+        -- The styles and colours that stay on this preset (see misfit).
+        local function fitting(style: string): { number }
+            local out = {}
+            for _, pos in ipairs(kdata.of[style] or {}) do
+                if fits(char_model, kdata.i[pos]) then
+                    table.insert(out, pos)
+                end
+            end
+            return out
+        end
+        local shown = {}
+        for _, st in ipairs(kdata.styles) do
+            if #fitting(st) > 0 then
+                table.insert(shown, st)
+            end
+        end
         -- "None" only where nothing shows that should not: hair and the like,
         -- and the accessories (hats off), not the main clothes.
         local none_ok = kd.hair == true or k >= 17
@@ -1078,18 +1116,24 @@ local function wardrobe_rows(add, b: number)
             table.insert(labels, "None")
         end
         local first = #labels
-        for _, st in ipairs(kdata.styles) do
+        for _, st in ipairs(shown) do
             table.insert(labels, short_text(st, 18))
         end
         local at, cur_style = 1, nil
         if cur == "none" and none_ok then
             at = 2
         elseif type(cur) == "number" then
-            for pos, idx in ipairs(kdata.i) do
-                if idx == cur then
-                    cur_style = kdata.s[pos]
-                    at = first + (table.find(kdata.styles, kdata.s[pos]) or 1)
-                    break
+            if not fits(char_model, cur) then
+                -- Chosen, but it does not stay on this preset: not sent; said so.
+                table.insert(labels, "Doesn't fit")
+                at = #labels
+            else
+                for pos, idx in ipairs(kdata.i) do
+                    if idx == cur then
+                        cur_style = kdata.s[pos]
+                        at = first + (table.find(shown, kdata.s[pos]) or 1)
+                        break
+                    end
                 end
             end
         end
@@ -1103,17 +1147,19 @@ local function wardrobe_rows(add, b: number)
                     set_dress(b, k, nil)
                 elseif none_ok and v == 2 then
                     set_dress(b, k, "none")
-                else
-                    local list = kdata.of[kdata.styles[v - first]]
-                    if list ~= nil and #list > 0 then
+                elseif shown[v - first] ~= nil then
+                    local list = fitting(shown[v - first])
+                    if #list > 0 then
                         set_dress(b, k, kdata.i[list[1]])
                     end
+                else
+                    set_dress(b, k, nil) -- past the styles ("Doesn't fit"): back to the preset's own
                 end
             end,
         })
         if cur_style ~= nil then
-            local list = kdata.of[cur_style]
-            if list ~= nil and #list > 1 then
+            local list = fitting(cur_style)
+            if #list > 1 then
                 local colours, pos = {}, 1
                 for n, p in ipairs(list) do
                     local v = kdata.v[p]
@@ -1150,6 +1196,22 @@ local function wardrobe_rows(add, b: number)
                 body_rev += 1
             end,
         })
+    end
+    local hidden = 0
+    for _ in pairs(misfit[char_model] or {}) do
+        hidden += 1
+    end
+    if hidden > 0 then
+        add({
+            kind = "action",
+            label = "Offer " .. tostring(hidden) .. " hidden piece" .. (if hidden == 1 then "" else "s") .. " again",
+            on_select = function()
+                misfit[char_model] = nil
+                vise.storage.set("oc_misfit", misfit)
+                body_rev += 1
+            end,
+        })
+        add({ kind = "info", label = "Hidden: pieces that did not stay on this preset" })
     end
 end
 
@@ -1217,7 +1279,7 @@ local function save_shape(b: number)
 end
 
 -- The body's lines for the editor ("" when all is the look's own).
-local function body_text(b: number): string
+local function body_text(b: number, model: string?): string
     local s = shapes[b]
     local lines = {}
     if type(s.height) == "number" and s.height > 1 then
@@ -1245,7 +1307,7 @@ local function body_text(b: number): string
             table.insert(lines, "ink " .. tostring(t))
         end
     end
-    wardrobe_lines(b, lines)
+    wardrobe_lines(b, lines, model)
     table.sort(lines)
     return table.concat(lines, "\n")
 end
@@ -1850,7 +1912,9 @@ local function screen_of()
         tabs = TABS,
         tab = tab - 1,
         rows = list,
-        footer = if sel == 0 then "◀▶ tab   ↓ list   B close" else "↑↓ move   ◀▶ change   A select   B back",
+        footer = if sel == 0 then "◀▶ tab   ↓ list   B close"
+            elseif tab == 2 and char_on then "↑↓ move   ◀▶ change   Q/E turn   B back"
+            else "↑↓ move   ◀▶ change   A select   B back",
     }
     if sel > 0 then
         screen.selected = sel - 1
@@ -2014,7 +2078,12 @@ local preview = {
     failed = nil :: string?,
     retry = 0.0,
     away_for = 0.0, -- how long it has been away from its spot in front of the camera
+    hand_for = 0.0, -- the slow turn waits this long after a turn by hand
 }
+-- Turning (radians a second): by hand (Q / E, right stick), and by itself.
+local PREVIEW_HAND_SPEED = 2.2
+local PREVIEW_AUTO_SPEED = 0.8
+local PREVIEW_HAND_PAUSE = 4.0
 -- A look that would not spawn is tried again after this long.
 local PREVIEW_RETRY = 3.0
 -- A spawn that never answers is given up after this long.
@@ -2042,6 +2111,13 @@ end
 -- getting into a vehicle or the script stopping hands the view straight back
 -- to the game's camera. The player holds still meanwhile.
 local DRESS_CAM = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
+-- Where the dressing camera sits: at the player's eyes, just in front of the
+-- face and behind the phone in their hand, so the phone and the look are both
+-- in view (as in first person). Tuned by testing:
+local EYE_UP = 0.65 -- the eyes, above the ped's position (m)
+local EYE_FORWARD = 0.08 -- in front of the eyes, toward the look (m; the phone is ~0.3 m out)
+local CAM_TILT = math.rad(-12) -- down from the look's middle, to bring the phone into view
+local CAM_FOV = 70.0 -- vertical field of view (degrees): the phone low in front and the whole look
 local ROT_ORDER_ZYX = 2
 local dress_cam = { handle = nil :: number?, frozen = nil :: any, failed = 0.0, said = false }
 
@@ -2106,22 +2182,22 @@ local function dress_cam_tick(dt: number, look: string)
         dress_cam_off()
         return
     end
-    -- From 0.3 m in front of the player's eyes toward the look, aimed at its middle.
+    -- From the player's eyes toward the look, aimed below its middle (see EYE_UP ...).
     local dx, dy = lx - (px :: number), ly - (py :: number)
     local flat = math.sqrt(dx * dx + dy * dy)
     if flat < 0.5 then
         return
     end
-    local cx, cy, cz = (px :: number) + dx / flat * 0.3, (py :: number) + dy / flat * 0.3, (pz :: number) + 0.55
+    local cx, cy, cz = (px :: number) + dx / flat * EYE_FORWARD, (py :: number) + dy / flat * EYE_FORWARD, (pz :: number) + EYE_UP
     local tz = lz + 0.1
     local yaw = math.atan2(-(lx - cx), ly - cy)
-    local pitch = math.atan2(tz - cz, flat - 0.3)
+    local pitch = math.atan2(tz - cz, flat - EYE_FORWARD) + CAM_TILT
     if dress_cam.handle == nil then
         if dress_cam.failed > 0.0 then
             dress_cam.failed -= dt
             return
         end
-        local ok, cam = pcall(vise.native.call, "CAMERA::CREATE_CAMERA_WITH_PARAMS", "u32,v3,v3,f32,b,i32->i32", DRESS_CAM, cx, cy, cz, pitch, 0.0, yaw, 55.0, true, ROT_ORDER_ZYX)
+        local ok, cam = pcall(vise.native.call, "CAMERA::CREATE_CAMERA_WITH_PARAMS", "u32,v3,v3,f32,b,i32->i32", DRESS_CAM, cx, cy, cz, pitch, 0.0, yaw, CAM_FOV, true, ROT_ORDER_ZYX)
         if not ok or type(cam) ~= "number" or cam == 0 then
             dress_cam.failed = 5.0
             if not dress_cam.said then
@@ -2138,7 +2214,7 @@ local function dress_cam_tick(dt: number, look: string)
             pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", me, true)
             dress_cam.frozen = me
         end
-        log("the dressing camera is on")
+        log(string.format("the dressing camera is on, at your eyes (%.2f m up, %.2f m forward, %.0f° tilt, %.0f° view)", EYE_UP, EYE_FORWARD, math.deg(CAM_TILT), CAM_FOV))
         return
     end
     local cam = dress_cam.handle :: number
@@ -2156,10 +2232,35 @@ local function update_preview(dt: number)
     end
     local ped = preview.ped
     if ped ~= nil and exists(ped) then
-        local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
-        if ok then
-            local turn = if HEADING_IN_RADIANS then dt * 0.8 else dt * 0.8 * RAD
-            ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
+        -- Turned by hand with Q / E or the right stick (the list keeps the
+        -- arrows and the D-pad); otherwise it turns slowly by itself, again
+        -- a few seconds after the player lets go.
+        local spin = 0.0
+        if vise.input.is_down("Q") then
+            spin += 1.0
+        end
+        if vise.input.is_down("E") then
+            spin -= 1.0
+        end
+        local rx = vise.input.pad_axis("RX")
+        if type(rx) == "number" and math.abs(rx) > 0.25 then
+            spin -= rx
+        end
+        local speed = 0.0
+        if spin ~= 0.0 then
+            preview.hand_for = PREVIEW_HAND_PAUSE
+            speed = math.clamp(spin, -1.0, 1.0) * PREVIEW_HAND_SPEED
+        elseif preview.hand_for > 0.0 then
+            preview.hand_for -= dt
+        else
+            speed = PREVIEW_AUTO_SPEED
+        end
+        if speed ~= 0.0 then
+            local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
+            if ok and type(h) == "number" then
+                local turn = if HEADING_IN_RADIANS then dt * speed else dt * speed * RAD
+                ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
+            end
         end
         dress_cam_tick(dt, ped)
         local x, y, z, facing = spot_ahead()
@@ -2304,7 +2405,7 @@ local function update_body(dt: number)
         end
     end
     for m, played in pairs(want) do
-        vise.events.emit(BODY, { model = ViseHelpers.model_hash64(m), body = body_text(body_index(m)), player = played })
+        vise.events.emit(BODY, { model = ViseHelpers.model_hash64(m), body = body_text(body_index(m), m), player = played })
     end
     body_sent.models = want
 end
@@ -2335,6 +2436,38 @@ local function add_tile(dt: number)
         log("phone tile not yet: " .. tostring(err))
     end
 end
+
+-- The body editor: pieces that do not stay on a preset (see misfit).
+vise.events.on("vibe_together:wear_fail", function(f)
+    if type(f) ~= "table" or type(f.model) ~= "string" or type(f.pieces) ~= "string" then
+        return
+    end
+    local model = nil
+    for _, m in ipairs({ char_model, preview.model, swap.model }) do
+        if type(m) == "string" and string.upper(ViseHelpers.model_hash64(m)) == string.upper(f.model) then
+            model = m
+            break
+        end
+    end
+    if model == nil then
+        return
+    end
+    local m = misfit[model] or {}
+    local n = 0
+    for _, idx in ipairs(string.split(f.pieces, ",")) do
+        if tonumber(idx) ~= nil and m[idx] ~= true then
+            m[idx] = true
+            n += 1
+        end
+    end
+    if n == 0 then
+        return
+    end
+    misfit[model] = m
+    vise.storage.set("oc_misfit", misfit)
+    log(tostring(n) .. " piece(s) do not stay on " .. model .. "; no longer offered on it")
+    body_rev += 1 -- sent again without them
+end)
 
 vise.events.on("vibe_together:phone_state", function(s)
     if type(s) == "table" then

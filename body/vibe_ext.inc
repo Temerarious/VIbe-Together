@@ -55,6 +55,7 @@ vise_handle_t g_sub_body{}, g_sub_ask{};
 bool g_ask = false;
 void send_kind(int kind, int from);
 void report(uint64_t model);
+void check_fits(uint64_t model);
 
 // The played person of this model wears its edit too (npc_world_tick).
 bool lets_player(uint64_t model) { return model && g_player.count(model) != 0; }
@@ -411,8 +412,10 @@ void tick()
     static double reported_at = 0;
     if (g_now - reported_at > 1.0) {  // a person of the model may come into the world later: looked for once a second
         reported_at = g_now;
-        for (const auto& [model, text] : g_put)
+        for (const auto& [model, text] : g_put) {
             report(model);
+            check_fits(model);
+        }
     }
 }
 
@@ -457,6 +460,50 @@ void report(uint64_t model)
         logf("vibe together: a person of model %016llx wears %zu pieces, %d come off for the wardrobe:%s", static_cast<unsigned long long>(model), worn.size(), off, l.c_str());
         logf("vibe together: and these go on:%s", added.empty() ? " none" : added.c_str());
         g_said[model] = put->second;
+        return;
+    }
+}
+
+// Pieces that do not stay on: a person of the model the editor had to dress three times for the same body (the game
+// keeps taking a piece off - a story character's piece on a body it does not fit) is looked at, and the pieces of the
+// body still not on them go to the app (catalog indices), once for each body put on. The app stops asking for them on
+// that model, so the editor stops dressing the person anew (the clothes cycling, the face going while they do).
+std::unordered_map<uint64_t, uint32_t> g_fit_said;  // model -> the gen of the body last looked at
+void check_fits(uint64_t model)
+{
+    NpcEdit* e = find_edit(model);
+    if (!e || e->wear.empty() || !g_put.count(model))
+        return;
+    if (const auto it = g_fit_said.find(model); it != g_fit_said.end() && it->second == e->gen)
+        return;
+    for (const auto& [p, h] : peds_of_model(model, vise::NativeHandle{})) {
+        const auto s = g_pg_seen.find(p);
+        if (!p || s == g_pg_seen.end() || s->second.gen != e->gen)
+            continue;
+        if (s->second.tries < 3 && s->second.quiet_until <= g_now)
+            continue;
+        const auto worn = capture(h);
+        if (worn.size() < 3)
+            continue;
+        std::string list;
+        int n = 0;
+        for (const auto& [k, items] : e->wear.kinds)
+            for (const Item& x : items) {
+                if (std::any_of(worn.begin(), worn.end(), [&](const Item& w) { return w.h == x.h; }))
+                    continue;
+                for (size_t i = 0; i < std::size(wd::PIECES); ++i)
+                    if (wd::PIECES[i].cat == k && wd_arg_item(static_cast<int>(i)).h == x.h) {
+                        list += (n++ ? "," : "") + std::to_string(i);
+                        break;
+                    }
+            }
+        g_fit_said[model] = e->gen;
+        if (n == 0)
+            return;  // all on now
+        char m[24];
+        snprintf(m, sizeof m, "0x%016llX", static_cast<unsigned long long>(model));
+        logf("vibe together: model %s - %d wardrobe piece(s) do not stay on (catalog %s); the app stops asking for them", m, n, list.c_str());
+        g_host.emit_event("vibe_together:wear_fail", std::string("{\"model\":\"") + m + "\",\"pieces\":\"" + list + "\"}");
         return;
     }
 }

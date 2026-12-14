@@ -25,9 +25,10 @@ The app has two tabs:
   story character (who waits, hidden, where you left them). Choose body,
   age and preset (short names: $ $$ $$$ are the preset's low, mid and high
   wealth), or **Surprise me**. While you choose, the preset stands in front
-  of you, turning, seen through a dressing camera of the app's own (on foot
-  only; your own camera setting is not changed, and closing the tab gives
-  the view back). Under the preset, two tabs:
+  of you, turning, seen through a dressing camera of the app's own at your
+  character's eyes, with the phone in view (on foot only; your own camera
+  setting is not changed, and closing the tab gives the view back). Turn the
+  preset by hand with **Q / E** or the right stick. Under the preset, two tabs:
   - **Body**: height, body fat, muscle, body sliders, skin tone and tattoos,
     a line each, through the body editor that comes with VIbe Together.
     Height only goes taller than the preset's own; while it is on, other
@@ -35,7 +36,14 @@ The app has two tabs:
   - **Clothing**: a line for each kind of the body editor's catalog (clothes,
     hats, glasses, jewellery, hair, makeup ...) with what is worn in it, and
     a colour line under it. Facial hair, beard and brow colour and eyebrows
-    are left out for now: on presets they can make the face invisible.
+    are left out for now: on presets they can make the face invisible. A
+    piece that does not stay on a preset (the game keeps taking it off) is
+    found by the body editor, no longer put on, and hidden on that preset;
+    **Offer hidden pieces again** brings them back.
+
+VIbe Together comes with its own build of the Modmee Character Editor (the
+body editor). If the launcher says plugins/modmee.asi belongs to Modmee
+Character Editor, remove that one first, then install or update VIbe Together.
 
 - **Create a lobby**: pick the player limit (2 to 16) and whether it shows on
   your network, then **Start lobby**. **Copy join code** puts the code on the
