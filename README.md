@@ -29,8 +29,8 @@ The app has two tabs:
   names: $ $$ $$$ are the preset's low, mid and high wealth), or **Surprise
   me**. While the Character tab is open, a camera of the app's own looks at
   you from the front (on foot only; your own camera setting is not changed,
-  and closing the tab gives the view back) and the list shows on the overlay
-  meanwhile, the phone keeping the controls. Turn yourself with **Q / E** or
+  and closing the tab gives the view back) and the phone's screen shows large
+  on the right of the screen meanwhile, the phone keeping the controls. Turn yourself with **Q / E** or
   the right stick. Under the preset, two tabs:
   - **Body**: height, body fat, muscle, body sliders, skin tone and tattoos,
     a line each, and **Hair**: hairstyle (length comes from the style), hair

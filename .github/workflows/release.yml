@@ -81,6 +81,7 @@ jobs:
           Copy-Item body-src/plugins/* "$stage/plugins/"
           Copy-Item scripts/vibe_together.luau "$stage/scripts/"
           Copy-Item scripts/vibe_together/icon.png "$stage/scripts/vibe_together/"
+          Copy-Item scripts/vibe_together/Inter.ttf "$stage/scripts/vibe_together/"
           Copy-Item LICENSE, NOTICE.md, README.md, plugin/assets/Inter-OFL.txt $stage
           Copy-Item body-src/LICENSE, body-src/NOTICE*.md "$stage/licences/body-editor/"
           Copy-Item body/vibe_ext.inc, body/modmee.patch "$stage/licences/body-editor/"
