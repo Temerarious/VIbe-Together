@@ -51,14 +51,11 @@ std::unordered_map<uint64_t, Want> g_wants;     // model -> the body asked for
 std::unordered_map<uint64_t, std::string> g_put;  // model -> the text of the edit put in g_npc_edits
 std::unordered_set<uint64_t> g_player;            // models whose played person wears it too
 std::vector<uint16_t> g_tattoos;                  // the catalog's tattoos: indices into wd::PIECES
-vise_handle_t g_sub_body{}, g_sub_ask{};
+vise_handle_t g_sub_body{}, g_sub_ask{}, g_sub_story{};
 bool g_ask = false;
 void send_kind(int kind, int from);
 void report(uint64_t model);
 void check_fits(uint64_t model);
-void fresh_tick();
-extern std::unordered_map<uint64_t, double> g_fresh_due;
-constexpr double FRESH_AFTER = 1.0;  // a body settled this long: everyone of the model dressed again (fresh_tick)
 
 // The played person of this model wears its edit too (npc_world_tick).
 bool lets_player(uint64_t model) { return model && g_player.count(model) != 0; }
@@ -356,6 +353,140 @@ void VISE_CALL on_ask(void*, vise_str_view_t, vise_str_view_t payload)
         g_kind_asks.emplace_back(kind, std::max(0, read_int(json, "from", 0)));
 }
 
+// ---- The story-character route: the preset's look and the phone's body on the played story character -------------
+// A preset (a person of the world) does not take the editor's changes the way a story character does: the game
+// dresses them by its own rules and the editor can only put its changes back afterwards (the clothes cycling, the
+// face going). So with "Own character" on, the played story character - Jason or Lucia - wears the preset's look
+// through the editor's own machines (other_look.inc for Jason, the look stages for Lucia, bodyswap.inc when the
+// look is of the other sex), and the phone's body goes into the editor's choices for that character as F5's Save
+// would put them: size, skin tone, sliders, the wardrobe set. The character's own file is kept once
+// (<file>.vibe-backup) before the first change, and put back when "Own character" goes off.
+//   vibe_together:story  {"on":bool, "look":"<model name>", "body":"<body text>"}
+struct Story {
+    bool on = false;          // asked for by the phone
+    std::string look, body;   // asked for by the phone
+    uint32_t who = 0;         // the character the applied state is for
+    std::string look_on, body_on;
+    bool asked = false;       // a message came
+};
+Story g_story;
+
+void VISE_CALL on_story(void*, vise_str_view_t, vise_str_view_t payload)
+{
+    const std::string_view json(payload.data ? payload.data : "", payload.data ? payload.len : 0);
+    std::string look, body;
+    read_string(json, "look", look);
+    read_string(json, "body", body);
+    if (body.size() > 16 * 1024 || look.size() > 128)
+        return;
+    g_story.on = read_bool(json, "on");
+    g_story.look = look;
+    g_story.body = body;
+    g_story.asked = true;
+}
+
+std::filesystem::path story_backup(uint32_t who)
+{
+    auto f = cc_char_file_of(who);
+    f += L".vibe-backup";
+    return f;
+}
+
+// The person's look on the played character (empty: their own). As F5's list does, without its hold of the view
+// (that waits for the editor's copy, which is not there with the editor closed).
+bool story_look(const std::string& look)
+{
+    if (look.empty()) {
+        g_full_model = 0;
+        reset_layers(g_cc_who);
+        if (cc_other())
+            ol_ask(0, 0, "");
+        else
+            g_bc_want.store(-4);
+        logf("vibe together: the story character's own look");
+        return true;
+    }
+    for (size_t k = 0; k < g_people.size(); ++k)
+        if (g_people[k].first == look) {
+            if (cc_other())
+                ol_ask(2, vise::game::model_hash64(look.c_str()), g_people[k].second);
+            else
+                g_bc_want.store(static_cast<int>(k));
+            logf("vibe together: the look of %s (%s) on the story character", look.c_str(), g_people[k].second.c_str());
+            return true;
+        }
+    logf("vibe together: %s is not on the editor's list of people - its look cannot go on", look.c_str());
+    return false;
+}
+
+// The phone's body as the editor's choices for the played character, then saved as F5's Save does.
+void story_body(const std::string& text)
+{
+    NpcEdit e;
+    if (!parse(text, 0, e))
+        return;
+    g_cc_size = e.size;
+    g_cc_skin = e.skin;
+    g_cc_over.clear();
+    for (const auto& [id, v] : e.ctl)
+        g_cc_over[id] = v;
+    g_wear = e.wear;
+    g_cc_retry_all = true;  // every slider asked again, as when another character is played
+    wd_changed("VIbe Together");
+    cc_save();
+    logf("vibe together: the story character's body - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds", g_cc_size, g_cc_skin, g_cc_over.size(),
+         g_wear.kinds.size());
+}
+
+void story_tick()
+{
+    if (!g_story.asked || !g_cc.loaded || !g_cc_who || g_people.empty() || g_cc.open)
+        return;  // the editor not ready, or open (F5 is the player's own then)
+    if (g_story.who && g_story.who != g_cc_who)
+        g_story.look_on.clear(), g_story.body_on.clear();  // another character is played: theirs is put on anew
+    const bool applied = g_story.who == g_cc_who && (!g_story.look_on.empty() || !g_story.body_on.empty());
+    std::error_code ec;
+    if (!g_story.on) {
+        if (!applied && !std::filesystem::exists(story_backup(g_cc_who), ec))
+            return;
+        // back to the character's own choices and look
+        const auto backup = story_backup(g_cc_who);
+        if (std::filesystem::exists(backup, ec)) {
+            cc_load_from(backup, nullptr);
+            wd_sex_sync();
+            g_cc_retry_all = true;
+            wd_changed("VIbe Together: back to their own");
+            cc_save();
+            std::filesystem::remove(backup, ec);
+            logf("vibe together: the story character's own choices put back from %ls", backup.filename().c_str());
+        }
+        story_look("");
+        g_story.who = 0, g_story.look_on.clear(), g_story.body_on.clear();
+        return;
+    }
+    if (ol_busy() || g_bc_want.load() != -1)
+        return;  // a look still on its way
+    g_story.who = g_cc_who;
+    if (const auto backup = story_backup(g_cc_who); !std::filesystem::exists(backup, ec)) {
+        const auto file = cc_char_file();
+        if (std::filesystem::exists(file, ec))
+            std::filesystem::copy_file(file, backup, std::filesystem::copy_options::overwrite_existing, ec);
+        else if (FILE* f = _wfopen(backup.c_str(), L"wb"))  // no file yet: going back means the game's own look
+            fprintf(f, "# VIbe Together: this character had no choices of their own\n"), fclose(f);
+        logf("vibe together: the story character's own choices kept in %ls", backup.filename().c_str());
+    }
+    if (g_story.look != g_story.look_on) {
+        g_story.look_on = g_story.look;
+        if (!story_look(g_story.look))
+            g_host.emit_event("vibe_together:story_state", "{\"ok\":false,\"look\":\"" + g_story.look + "\"}");
+        return;  // the body after the look is on
+    }
+    if (g_story.body != g_story.body_on) {
+        g_story.body_on = g_story.body;
+        story_body(g_story.body);
+    }
+}
+
 void start()
 {
     if (!g_host.has_events()) {
@@ -364,6 +495,7 @@ void start()
     }
     g_host.subscribe_event("vibe_together:body", &on_body, nullptr, &g_sub_body);
     g_host.subscribe_event("vibe_together:body_ask", &on_ask, nullptr, &g_sub_ask);
+    g_host.subscribe_event("vibe_together:story", &on_story, nullptr, &g_sub_story);
     logf("vibe together: listening for bodies from the phone");
 }
 
@@ -410,11 +542,10 @@ void tick()
         e.gen = ++g_npc_gen;
         g_npc_edits.push_back(e);
         g_put[model] = want.text;
-        g_fresh_due[model] = g_now + FRESH_AFTER;  // dressed again once it settles (fresh_tick)
         logf("vibe together: body for model %016llx%s - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds, %zu tattoos", static_cast<unsigned long long>(model),
              want.player ? " (played too)" : "", e.size, e.skin, e.ctl.size(), e.wear.kinds.size(), e.wear.has(TATTOO_KIND) ? e.wear.kinds.at(TATTOO_KIND).size() : size_t(0));
     }
-    fresh_tick();
+    story_tick();
     static double reported_at = 0;
     if (g_now - reported_at > 1.0) {  // a person of the model may come into the world later: looked for once a second
         reported_at = g_now;
@@ -514,73 +645,14 @@ void check_fits(uint64_t model)
     }
 }
 
-// A fresh appearance once a body settles. The editor puts skin tone and shape into an appearance the game has already
-// built, and a face does not always take that live: it can go (the beard, eyes and teeth left floating) until the game
-// builds the person anew, as it does when it dresses them. So a second after a body is put on (no newer one since),
-// everyone of the model - the played character too - is dressed again in exactly what they wear: the game builds them
-// anew, face and skin with the new body, in the same clothes.
-constexpr int FRESH_MAX = 6;  // people of a model dressed again at once
-std::unordered_map<uint64_t, double> g_fresh_due;  // model -> when
-struct Fresh {
-    vise::NativeHandle h;
-    uint32_t c;
-    std::pair<uint64_t, uint64_t> id;
-    double at;
-};
-std::vector<Fresh> g_fresh;
-
-void fresh_tick()
-{
-    for (auto it = g_fresh_due.begin(); it != g_fresh_due.end();) {
-        if (g_now < it->second) {
-            ++it;
-            continue;
-        }
-        const uint64_t model = it->first;
-        it = g_fresh_due.erase(it);
-        if (!g_put.count(model))
-            continue;
-        int n = 0;
-        for (const auto& [p, h] : peds_of_model(model, vise::NativeHandle{})) {
-            if (!p || n >= FRESH_MAX)
-                continue;
-            const auto worn = capture(h);
-            if (worn.size() < 3)
-                continue;
-            const uint32_t c = coll_new();
-            if (!coll_valid(c))
-                continue;
-            int bad = 0;
-            insert_items(c, worn, &bad, nullptr);
-            if (bad > 0 || !internal_request(c)) {
-                coll_release(c);
-                continue;
-            }
-            g_fresh.push_back({h, c, coll_request_id(c), g_now});
-            ++n;
-        }
-        if (n)
-            logf("vibe together: model %016llx - %d person(s) dressed again in what they wear, so the game builds them anew with the new body", static_cast<unsigned long long>(model), n);
-    }
-    for (auto it = g_fresh.begin(); it != g_fresh.end();) {
-        if (request_loaded(it->id)) {
-            apply_request(it->h, it->id);
-            coll_release(it->c);
-            it = g_fresh.erase(it);
-        } else if (g_now - it->at > 10.0) {
-            coll_release(it->c);
-            it = g_fresh.erase(it);
-        } else
-            ++it;
-    }
-}
-
 void shutdown()
 {
     if (g_sub_body.id)
         g_host.unsubscribe_event(g_sub_body), g_sub_body = {};
     if (g_sub_ask.id)
         g_host.unsubscribe_event(g_sub_ask), g_sub_ask = {};
+    if (g_sub_story.id)
+        g_host.unsubscribe_event(g_sub_story), g_sub_story = {};
     std::vector<uint64_t> all;
     for (const auto& [model, text] : g_put)
         all.push_back(model);

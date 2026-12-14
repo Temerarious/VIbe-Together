@@ -21,29 +21,28 @@ it opens beside the phone.
 The app has two tabs:
 
 - **Lobby**: create, join and run a lobby (below).
-- **Character**: the character you play in lobbies, kept apart from your
-  story character (who waits, hidden, where you left them). Choose body,
-  age and preset (short names: $ $$ $$$ are the preset's low, mid and high
-  wealth), or **Surprise me**. While you choose, the preset stands in front
-  of you, turning, seen through a dressing camera of the app's own at your
-  character's eyes, with the phone in view (on foot only; your own camera
-  setting is not changed, and closing the tab gives the view back). Turn the
-  preset by hand with **Q / E** or the right stick. Under the preset, two tabs:
+- **Character**: with **Use the preset's look** on, your story character
+  (Jason or Lucia) wears the look of a preset - its head, skin, hair and
+  body - through the body editor that comes with VIbe Together, in single
+  player and in lobbies, kept like a character made on F5. A preset of the
+  other sex brings that person's body. Choose body, age and preset (short
+  names: $ $$ $$$ are the preset's low, mid and high wealth), or **Surprise
+  me**. While the Character tab is open, a camera of the app's own looks at
+  you from the front (on foot only; your own camera setting is not changed,
+  and closing the tab gives the view back) and the list shows on the overlay
+  meanwhile, the phone keeping the controls. Turn yourself with **Q / E** or
+  the right stick. Under the preset, two tabs:
   - **Body**: height, body fat, muscle, body sliders, skin tone and tattoos,
-    a line each, through the body editor that comes with VIbe Together, and
-    **Hair**: hairstyle (length comes from the style), hair colour, facial
-    hair, its colour and eyebrows. A second after a change, the preset (and
-    your own character) is dressed again in what they wear, so the game
-    builds them anew with the new body, face included.
-    Height only goes taller than the preset's own; while it is on, other
-    people in the world of the same model wear the same body.
+    a line each, and **Hair**: hairstyle (length comes from the style), hair
+    colour, facial hair, its colour and eyebrows.
   - **Clothing**: a line for each kind of the body editor's catalog (clothes,
-    hats, glasses, jewellery, hair, makeup ...) with what is worn in it, and
-    a colour line under it. A Man gets men's and anyone's pieces, a Woman
-    women's and anyone's. A
-    piece that does not stay on a preset (the game keeps taking it off) is
-    found by the body editor, no longer put on, and hidden on that preset;
-    **Offer hidden pieces again** brings them back.
+    hats, glasses, jewellery, makeup ...) with what is worn in it, and a
+    colour line under it. A Man gets men's and anyone's pieces, a Woman
+    women's and anyone's.
+
+  Your character's own F5 choices are kept aside the first time
+  (`<character file>.vibe-backup` next to the body editor) and come back when
+  **Use the preset's look** goes off.
 
 VIbe Together comes with its own build of the Modmee Character Editor (the
 body editor). If the launcher says plugins/modmee.asi belongs to Modmee
