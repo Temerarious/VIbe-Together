@@ -1850,7 +1850,9 @@ local function screen_of()
         tabs = TABS,
         tab = tab - 1,
         rows = list,
-        footer = if sel == 0 then "◀▶ tab   ↓ list   B close" else "↑↓ move   ◀▶ change   A select   B back",
+        footer = if sel == 0 then "◀▶ tab   ↓ list   B close"
+            elseif tab == 2 and char_on then "↑↓ move   ◀▶ change   Q/E turn   B back"
+            else "↑↓ move   ◀▶ change   A select   B back",
     }
     if sel > 0 then
         screen.selected = sel - 1
@@ -2014,7 +2016,12 @@ local preview = {
     failed = nil :: string?,
     retry = 0.0,
     away_for = 0.0, -- how long it has been away from its spot in front of the camera
+    hand_for = 0.0, -- the slow turn waits this long after a turn by hand
 }
+-- Turning (radians a second): by hand (Q / E, right stick), and by itself.
+local PREVIEW_HAND_SPEED = 2.2
+local PREVIEW_AUTO_SPEED = 0.8
+local PREVIEW_HAND_PAUSE = 4.0
 -- A look that would not spawn is tried again after this long.
 local PREVIEW_RETRY = 3.0
 -- A spawn that never answers is given up after this long.
@@ -2163,10 +2170,35 @@ local function update_preview(dt: number)
     end
     local ped = preview.ped
     if ped ~= nil and exists(ped) then
-        local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
-        if ok then
-            local turn = if HEADING_IN_RADIANS then dt * 0.8 else dt * 0.8 * RAD
-            ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
+        -- Turned by hand with Q / E or the right stick (the list keeps the
+        -- arrows and the D-pad); otherwise it turns slowly by itself, again
+        -- a few seconds after the player lets go.
+        local spin = 0.0
+        if vise.input.is_down("Q") then
+            spin += 1.0
+        end
+        if vise.input.is_down("E") then
+            spin -= 1.0
+        end
+        local rx = vise.input.pad_axis("RX")
+        if type(rx) == "number" and math.abs(rx) > 0.25 then
+            spin -= rx
+        end
+        local speed = 0.0
+        if spin ~= 0.0 then
+            preview.hand_for = PREVIEW_HAND_PAUSE
+            speed = math.clamp(spin, -1.0, 1.0) * PREVIEW_HAND_SPEED
+        elseif preview.hand_for > 0.0 then
+            preview.hand_for -= dt
+        else
+            speed = PREVIEW_AUTO_SPEED
+        end
+        if speed ~= 0.0 then
+            local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
+            if ok and type(h) == "number" then
+                local turn = if HEADING_IN_RADIANS then dt * speed else dt * speed * RAD
+                ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
+            end
         end
         dress_cam_tick(dt, ped)
         local x, y, z, facing = spot_ahead()
