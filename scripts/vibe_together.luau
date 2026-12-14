@@ -1721,14 +1721,138 @@ local function preview_clear()
     preview.out_for = 0.0
 end
 
--- A world point to 0..1 of the screen, or nil off screen.
-local function to_screen(x: number, y: number, z: number): (number?, number?)
+-- The game's own projection: a world point to 0..1 of the screen, or nil.
+-- Also gives the raw answer, for the log.
+local function game_to_screen(x: number, y: number, z: number): (number?, number?, string)
     local bx, by = buffer.create(8), buffer.create(8)
     local ok, on = ncall("GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD", "v3,buf,buf->b", x, y, z, bx, by)
+    local sx, sy = buffer.readf32(bx, 0), buffer.readf32(by, 0)
+    local raw = string.format("ok=%s on=%s x=%.3f y=%.3f", tostring(ok), tostring(on), sx, sy)
     if not ok or on ~= true then
+        return nil, nil, raw
+    end
+    return sx, sy, raw
+end
+
+-- The camera on screen, read once a frame: position, its axes, the half
+-- height of the view at 1 m (tan of half the vertical field of view) and the
+-- screen's width over height.
+local cam = { at = -1.0, ok = false, cx = 0.0, cy = 0.0, cz = 0.0, fx = 0.0, fy = 1.0, fz = 0.0, rx = 1.0, ry = 0.0, ux = 0.0, uy = 0.0, uz = 1.0, tanv = 0.0, aspect = 16 / 9, raw = "" }
+local clock = 0.0
+
+local function read_cam(): boolean
+    if cam.at == clock then
+        return cam.ok
+    end
+    cam.at = clock
+    cam.ok = false
+    local ok_c, cx, cy, cz = ncall("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
+    local ok_r, pitch, roll, yaw = ncall("CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", 2)
+    local ok_f, fov = ncall("CAMERA::GET_FINAL_RENDERED_CAM_FOV", "->f32")
+    if not ok_f or type(fov) ~= "number" or fov <= 0.0 then
+        ok_f, fov = ncall("CAMERA::GET_GAMEPLAY_CAM_FOV", "->f32")
+    end
+    local bw, bh = buffer.create(8), buffer.create(8)
+    local ok_s = ncall("GRAPHICS::GET_ACTUAL_SCREEN_RESOLUTION", "buf,buf->", bw, bh)
+    local sw, sh = buffer.readi32(bw, 0), buffer.readi32(bh, 0)
+    cam.raw = string.format(
+        "cam %s (%.1f, %.1f, %.1f) rot %s (%.3f, %.3f, %.3f) fov %s %s screen %s %dx%d",
+        tostring(ok_c), tonumber(cx) or 0, tonumber(cy) or 0, tonumber(cz) or 0,
+        tostring(ok_r), tonumber(pitch) or 0, tonumber(roll) or 0, tonumber(yaw) or 0,
+        tostring(ok_f), tostring(fov), tostring(ok_s), sw, sh
+    )
+    if not (ok_c and ok_r and ok_f) or type(cx) ~= "number" or type(yaw) ~= "number" or type(fov) ~= "number" or type(pitch) ~= "number" then
+        return false
+    end
+    -- Angles are radians in this build; a field of view under ~3.2 is too.
+    local p, a = pitch, yaw
+    if not HEADING_IN_RADIANS then
+        p, a = math.rad(pitch), math.rad(yaw)
+    end
+    local vfov = if fov < 3.2 then fov else math.rad(fov)
+    if vfov < 0.05 or vfov > 3.0 then
+        return false
+    end
+    cam.cx, cam.cy, cam.cz = cx, cy, cz
+    -- Forward for heading a: (-sin a, cos a), tilted up by the pitch.
+    cam.fx, cam.fy, cam.fz = -math.sin(a) * math.cos(p), math.cos(a) * math.cos(p), math.sin(p)
+    cam.rx, cam.ry = math.cos(a), math.sin(a)
+    -- up = right x forward
+    cam.ux = cam.ry * cam.fz
+    cam.uy = -cam.rx * cam.fz
+    cam.uz = cam.rx * cam.fy - cam.ry * cam.fx
+    cam.tanv = math.tan(vfov / 2)
+    cam.aspect = if ok_s and sw >= 320 and sh >= 200 then sw / sh else 16 / 9
+    cam.ok = true
+    return true
+end
+
+-- Our own projection from the camera on screen (roll ignored).
+local function own_to_screen(x: number, y: number, z: number): (number?, number?)
+    if not read_cam() then
         return nil, nil
     end
-    return buffer.readf32(bx, 0), buffer.readf32(by, 0)
+    local dx, dy, dz = x - cam.cx, y - cam.cy, z - cam.cz
+    local depth = dx * cam.fx + dy * cam.fy + dz * cam.fz
+    if depth < 0.1 then
+        return nil, nil
+    end
+    local side = dx * cam.rx + dy * cam.ry
+    local up = dx * cam.ux + dy * cam.uy + dz * cam.uz
+    local sx = 0.5 + 0.5 * side / (depth * cam.tanv * cam.aspect)
+    local sy = 0.5 - 0.5 * up / (depth * cam.tanv)
+    if sx < -0.5 or sx > 1.5 or sy < -0.5 or sy > 1.5 then
+        return nil, nil
+    end
+    return sx, sy
+end
+
+-- Which projection worked, for the log: the game's is used when it answers.
+local projection_used = nil :: string?
+
+-- A world point to 0..1 of the screen, or nil off screen.
+local function to_screen(x: number, y: number, z: number): (number?, number?)
+    local gx, gy = game_to_screen(x, y, z)
+    if gx ~= nil then
+        if projection_used ~= "game" then
+            projection_used = "game"
+            log("placing the look with the game's projection")
+        end
+        return gx, gy
+    end
+    local ox, oy = own_to_screen(x, y, z)
+    if ox ~= nil and projection_used ~= "own" then
+        projection_used = "own"
+        log("the game's projection gives nothing; placing the look with our own from the camera")
+    end
+    return ox, oy
+end
+
+-- Check 1 of the handoff: both projections of the player's own head, once
+-- each time the tab opens, on the phone or beside it (F7).
+local probe_said = {} :: { [string]: boolean }
+local function probe_projection(on_phone: boolean)
+    local key = if on_phone then "app on the phone" else "app beside the phone"
+    if probe_said[key] then
+        return
+    end
+    local me = player_ped()
+    if me == nil then
+        return
+    end
+    local ok, x, y, z = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
+    if not ok or type(x) ~= "number" then
+        return
+    end
+    probe_said[key] = true
+    local _, _, raw = game_to_screen(x, y, z + 0.8)
+    local ox, oy = own_to_screen(x, y, z + 0.8)
+    log(string.format(
+        "projection check (%s), your head: game %s; ours %s; %s",
+        key, raw,
+        if ox ~= nil then string.format("x=%.3f y=%.3f", ox, oy :: number) else "off screen",
+        cam.raw
+    ))
 end
 
 -- Where a person standing at (x, y), position height z, shows: true when
@@ -1812,11 +1936,14 @@ end
 
 local function update_preview(dt: number)
     preview_dir:tick(dt)
+    clock += dt
     local want = (open or app.visible) and tab == 2 and char_on and vise.native.available()
     if not want then
         preview_clear()
+        probe_said = {}
         return
     end
+    probe_projection(open)
     local ped = preview.ped
     if ped ~= nil and exists(ped) then
         local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
