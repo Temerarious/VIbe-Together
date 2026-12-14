@@ -686,10 +686,23 @@ local function age_index(model: string): number
 end
 
 -- The models of one body and age, with their labels (numbered when two read alike).
+-- Presets the body editor does not have on its list of people (it puts only
+-- the looks of people on its list on a story character): not offered.
+local NOT_IN_EDITOR: { [string]: boolean } = {
+    a_f_x_aa_promotergirl_nightlife_mixed_mid_00 = true,
+    a_f_x_aa_promotergirl_swim_athletic_mid_00 = true,
+    a_f_y_aa_sugarbaby_beachpop_mixed_high_00 = true,
+    a_f_y_aa_sugarbaby_casual_mixed_mid_00 = true,
+    a_f_y_aa_sugarbaby_nightlife_mixed_mid_00 = true,
+    a_f_y_aa_sugarbaby_sports_mixed_mid_00 = true,
+    a_f_y_aa_sugarbaby_swim_mixed_high_00 = true,
+    a_m_y_skater_01 = true,
+}
+
 local function styles_for(body: number, age: number): ({ string }, { string })
     local models, labels, seen = {}, {}, {}
     for _, m in ipairs(CHARACTER_MODELS) do
-        if string.sub(m, 3, 3) == BODY_CODE[body] and AGE_CODES[age][string.sub(m, 5, 5)] and model_valid(m) then
+        if string.sub(m, 3, 3) == BODY_CODE[body] and AGE_CODES[age][string.sub(m, 5, 5)] and model_valid(m) and not NOT_IN_EDITOR[m] then
             local label = model_label(m)
             seen[label] = (seen[label] or 0) + 1
             if seen[label] > 1 then
@@ -1535,7 +1548,10 @@ local browsing = false
 local function update_character(dt: number)
     char_dir:tick(dt)
     swap.wait = math.max(0.0, swap.wait - dt)
-    local want = char_on and in_lobby() and swap.failed_model ~= char_model
+    -- No swap into a preset any more: the preset's look goes onto your story
+    -- character through the body editor (update_story). An online body from
+    -- an earlier version is given back below.
+    local want = false
     if swap.stage == "online" then
         local ped = swap.online_ped
         if swap.wait > 0.0 then
@@ -1623,6 +1639,11 @@ local TABS = { "Lobby", "Character" }
 local tab = 1
 local page = "home" -- the Lobby tab's page: home, join, create or lobby
 local app -- the app beside the phone
+-- While the camera faces you (the Character tab on the phone), the phone in
+-- your hand faces away from it: its rows and selection are copied to the
+-- overlay to read, the phone keeping the controls.
+local mirror -- a PhoneApp, drawn only
+local mirror_on = false
 local open = false -- the app on the phone is open
 local on_phone: boolean? = nil -- VIbe can draw on the phone (nil: not heard yet)
 local sel = 0 -- on the phone: 0 the tabs, n the nth row
@@ -1666,7 +1687,7 @@ local function character_rows(add)
     end
     add({
         kind = "toggle",
-        label = "Own character in lobbies",
+        label = "Use the preset's look",
         value = char_on,
         on_change = function(v)
             char_on = v == true
@@ -1674,7 +1695,7 @@ local function character_rows(add)
         end,
     })
     if not char_on then
-        add({ kind = "info", label = "You play lobbies as your story character" })
+        add({ kind = "info", label = "Your story character's own look" })
         return
     end
     local body, age = body_index(char_model), age_index(char_model)
@@ -1734,7 +1755,7 @@ local function character_rows(add)
     else
         wardrobe_rows(add, body)
     end
-    add({ kind = "info", label = "Your story character waits where you left them" })
+    add({ kind = "info", label = "On your story character, kept like an F5 character" })
 end
 
 local function lobby_rows(add)
@@ -1924,6 +1945,13 @@ app = PhoneApp.create_app({
             app:set_rows(rows_now(true))
         else
             app.visible = false
+mirror = PhoneApp.create_app({
+    id = "vibe_together_mirror",
+    title = "VIbe Together",
+    subtitle = "Use the phone's controls",
+    rows = {},
+})
+mirror.visible = false
             browsing = false
         end
     end,
@@ -2001,6 +2029,10 @@ local function show_screen()
     end
     if sel > #rows or (sel > 0 and not selectable(rows[sel])) then
         sel = next_row(math.min(sel, #rows + 1), -1) or next_row(0, 1) or 0
+    end
+    if mirror_on and mirror ~= nil then
+        mirror:set_rows(rows_now(true))
+        mirror.selected = sel + 1 -- the overlay's first row is the tabs (the phone's 0)
     end
     local screen = screen_of()
     -- Said again only when it changed (the plugin draws it each time).
@@ -2132,71 +2164,37 @@ local function refresh_rows()
     end
 end
 
--- The Character tab's model ----------------------------------------------------
+-- The Character tab: you, seen from the front ----------------------------------
 
--- The look being chosen stands in front of the camera, facing it and turning,
--- while the Character tab is open. The view is first person then, so the
--- player's own body is not in the way. If the player turns away, the look is
--- moved back in front of them.
-local preview_dir = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
-local preview = {
-    ped = nil :: string?,
-    model = nil :: string?,
-    pending = false,
-    pending_for = 0.0,
-    failed = nil :: string?,
-    retry = 0.0,
-    away_for = 0.0, -- how long it has been away from its spot in front of the camera
-    hand_for = 0.0, -- the slow turn waits this long after a turn by hand
-}
--- Turning (radians a second): by hand (Q / E, right stick), and by itself.
-local PREVIEW_HAND_SPEED = 2.2
-local PREVIEW_AUTO_SPEED = 0.8
-local PREVIEW_HAND_PAUSE = 4.0
--- A look that would not spawn is tried again after this long.
-local PREVIEW_RETRY = 3.0
--- A spawn that never answers is given up after this long.
-local PREVIEW_GIVE_UP = 10.0
--- Away from its spot this long (the player turned or walked): moved back.
-local PREVIEW_MOVE_AFTER = 1.0
--- How far in front of the camera the look stands, and how far it may drift.
-local PREVIEW_DIST = 2.4
-local PREVIEW_DRIFT = 1.2
+-- With "Use the preset's look" on, the look and every change go onto your own
+-- story character through the body editor (see update_story), so while the
+-- Character tab is open a camera of the app's own looks at you from the front:
+-- each change shows on the real target. The phone in your hand faces away from
+-- that camera, so the list shows on the overlay meanwhile (a copy of the
+-- phone's rows and selection; the phone keeps the controls). Your own camera
+-- setting is never touched: closing the tab, a vehicle or the script stopping
+-- hands the view straight back to the game's camera. You hold still meanwhile;
+-- Q / E or the right stick turn you.
+local preview = { model = nil :: string? } -- no preset of the world is shown any more
+local function preview_clear() end
 
-local function preview_clear()
-    if preview.model ~= nil or preview.pending then
-        preview_dir:cleanup("delete")
-    end
-    preview.ped = nil
-    preview.model = nil
-    preview.pending = false
-    preview.away_for = 0.0
-end
-
--- The dressing camera: while the Character tab is open and the player is on
--- foot, the app shows the look through a camera of its own (as a character
--- creator does), just in front of the player and aimed at the look, head to
--- toe. The player's own camera setting is never touched: closing the tab,
--- getting into a vehicle or the script stopping hands the view straight back
--- to the game's camera. The player holds still meanwhile.
 local DRESS_CAM = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
--- Where the dressing camera sits: at the player's eyes, just in front of the
--- face and behind the phone in their hand, so the phone and the look are both
--- in view (as in first person). Tuned by testing:
-local EYE_UP = 0.65 -- the eyes, above the ped's position (m)
-local EYE_FORWARD = 0.08 -- in front of the eyes, toward the look (m; the phone is ~0.3 m out)
-local CAM_TILT = math.rad(-12) -- down from the look's middle, to bring the phone into view
-local CAM_FOV = 70.0 -- vertical field of view (degrees): the phone low in front and the whole look
 local ROT_ORDER_ZYX = 2
-local dress_cam = { handle = nil :: number?, frozen = nil :: any, failed = 0.0, said = false }
+-- Where the camera stands: in front of you, a little above your middle.
+local CAM_DIST = 2.3 -- in front of you (m)
+local CAM_UP = 0.35 -- above your position (m)
+local CAM_AIM_UP = 0.05 -- where it looks: your middle, a little up (m)
+local CAM_FOV = 55.0 -- vertical field of view (degrees): head to toe
+local TURN_SPEED = 2.2 -- turning you by hand (radians a second)
+local dress_cam = { handle = nil :: number?, frozen = nil :: any, failed = 0.0, said = false, x = 0.0, y = 0.0, z = 0.0, yaw = 0.0, pitch = 0.0 }
 
 local function dress_cam_off()
     if dress_cam.handle ~= nil then
         local cam = dress_cam.handle :: number
         dress_cam.handle = nil
         pcall(vise.native.call, "CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, true, 250, true, false, 0)
-        local ok, exists = pcall(vise.native.call, "CAMERA::DOES_CAM_EXIST", "i32->b", cam)
-        if ok and exists then
+        local ok, there = pcall(vise.native.call, "CAMERA::DOES_CAM_EXIST", "i32->b", cam)
+        if ok and there then
             pcall(vise.native.call, "CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, false)
             pcall(vise.native.call, "CAMERA::DESTROY_CAM", "i32,b->", cam, false)
         end
@@ -2212,204 +2210,96 @@ vise.on_unload(function()
     dress_cam_off()
 end)
 
--- The player's position and heading (radians), on foot; nil otherwise.
-local function player_on_foot(): (number?, number?, number?, number?)
+-- Your position and heading (radians), on foot; nil otherwise.
+local function player_on_foot(): (string?, number?, number?, number?, number?)
     local me = player_ped()
     if me == nil then
-        return nil, nil, nil, nil
+        return nil, nil, nil, nil, nil
     end
     local ok_v, in_car = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", me, false)
     if not ok_v or in_car == true then
-        return nil, nil, nil, nil
+        return nil, nil, nil, nil, nil
     end
     local ok_p, px, py, pz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
     local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
     if not (ok_p and ok_h) or type(px) ~= "number" or type(py) ~= "number" or type(pz) ~= "number" or type(h) ~= "number" then
-        return nil, nil, nil, nil
+        return nil, nil, nil, nil, nil
     end
-    return px, py, pz, if HEADING_IN_RADIANS then h else math.rad(h)
+    return me, px, py, pz, if HEADING_IN_RADIANS then h else math.rad(h)
 end
 
--- The spot PREVIEW_DIST in front of the player, and a heading facing them.
-local function spot_ahead(): (number?, number?, number?, number?)
-    local px, py, pz, a = player_on_foot()
-    if px == nil then
-        return nil, nil, nil, nil
+-- The camera, made when the tab opens: in front of you, looking back at you.
+local function dress_cam_on(): boolean
+    if dress_cam.handle ~= nil then
+        return true
+    end
+    if dress_cam.failed > 0.0 then
+        return false
+    end
+    local me, px, py, pz, a = player_on_foot()
+    if me == nil then
+        return false
     end
     local ang = a :: number
-    -- Forward for heading a is (-sin a, cos a); facing back toward the player is a + pi.
-    local x, y = (px :: number) - math.sin(ang) * PREVIEW_DIST, (py :: number) + math.cos(ang) * PREVIEW_DIST
-    local facing = ang + math.pi
-    return x, y, pz, if HEADING_IN_RADIANS then facing else math.deg(facing)
-end
-
--- Keeps the dressing camera on the look (made when first needed).
-local function dress_cam_tick(dt: number, look: string)
-    local px, py, pz = player_on_foot()
-    local ok_l, lx, ly, lz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", look, true)
-    if px == nil or not ok_l or type(lx) ~= "number" or type(ly) ~= "number" or type(lz) ~= "number" then
-        dress_cam_off()
-        return
-    end
-    -- From the player's eyes toward the look, aimed below its middle (see EYE_UP ...).
-    local dx, dy = lx - (px :: number), ly - (py :: number)
-    local flat = math.sqrt(dx * dx + dy * dy)
-    if flat < 0.5 then
-        return
-    end
-    local cx, cy, cz = (px :: number) + dx / flat * EYE_FORWARD, (py :: number) + dy / flat * EYE_FORWARD, (pz :: number) + EYE_UP
-    local tz = lz + 0.1
-    local yaw = math.atan2(-(lx - cx), ly - cy)
-    local pitch = math.atan2(tz - cz, flat - EYE_FORWARD) + CAM_TILT
-    if dress_cam.handle == nil then
-        if dress_cam.failed > 0.0 then
-            dress_cam.failed -= dt
-            return
+    -- Forward for heading a is (-sin a, cos a); the camera faces back along it.
+    local cx, cy, cz = (px :: number) - math.sin(ang) * CAM_DIST, (py :: number) + math.cos(ang) * CAM_DIST, (pz :: number) + CAM_UP
+    local yaw = ang + math.pi
+    local pitch = math.atan2(((pz :: number) + CAM_AIM_UP) - cz, CAM_DIST)
+    local ok, cam = pcall(vise.native.call, "CAMERA::CREATE_CAMERA_WITH_PARAMS", "u32,v3,v3,f32,b,i32->i32", DRESS_CAM, cx, cy, cz, pitch, 0.0, yaw, CAM_FOV, true, ROT_ORDER_ZYX)
+    if not ok or type(cam) ~= "number" or cam == 0 then
+        dress_cam.failed = 5.0
+        if not dress_cam.said then
+            dress_cam.said = true
+            log("could not make the dressing camera: " .. tostring(cam))
         end
-        local ok, cam = pcall(vise.native.call, "CAMERA::CREATE_CAMERA_WITH_PARAMS", "u32,v3,v3,f32,b,i32->i32", DRESS_CAM, cx, cy, cz, pitch, 0.0, yaw, CAM_FOV, true, ROT_ORDER_ZYX)
-        if not ok or type(cam) ~= "number" or cam == 0 then
-            dress_cam.failed = 5.0
-            if not dress_cam.said then
-                dress_cam.said = true
-                log("could not make the dressing camera: " .. tostring(cam))
-            end
-            return
-        end
-        dress_cam.handle = cam
-        pcall(vise.native.call, "CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, true)
-        pcall(vise.native.call, "CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, true, 250, true, false, 0)
-        local me = player_ped()
-        if me ~= nil then
-            pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", me, true)
-            dress_cam.frozen = me
-        end
-        log(string.format("the dressing camera is on, at your eyes (%.2f m up, %.2f m forward, %.0f° tilt, %.0f° view)", EYE_UP, EYE_FORWARD, math.deg(CAM_TILT), CAM_FOV))
-        return
+        return false
     end
-    local cam = dress_cam.handle :: number
-    pcall(vise.native.call, "CAMERA::SET_CAM_COORD", "i32,v3,b->", cam, cx, cy, cz, false)
-    pcall(vise.native.call, "CAMERA::SET_CAM_ROT", "i32,v3,i32,b->", cam, pitch, 0.0, yaw, ROT_ORDER_ZYX, false)
+    dress_cam.handle = cam
+    pcall(vise.native.call, "CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, true)
+    pcall(vise.native.call, "CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, true, 250, true, false, 0)
+    pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", me, true)
+    dress_cam.frozen = me
+    log("the dressing camera is on, looking at you")
+    return true
 end
 
 local function update_preview(dt: number)
-    preview_dir:tick(dt)
+    dress_cam.failed = math.max(0.0, dress_cam.failed - dt)
     local want = (open or app.visible) and tab == 2 and char_on and vise.native.available()
     if not want then
-        preview_clear()
         dress_cam_off()
+        mirror_on = false
         return
     end
-    local ped = preview.ped
-    if ped ~= nil and exists(ped) then
-        -- Turned by hand with Q / E or the right stick (the list keeps the
-        -- arrows and the D-pad); otherwise it turns slowly by itself, again
-        -- a few seconds after the player lets go.
-        local spin = 0.0
-        if vise.input.is_down("Q") then
-            spin += 1.0
-        end
-        if vise.input.is_down("E") then
-            spin -= 1.0
-        end
-        local rx = vise.input.pad_axis("RX")
-        if type(rx) == "number" and math.abs(rx) > 0.25 then
-            spin -= rx
-        end
-        local speed = 0.0
-        if spin ~= 0.0 then
-            preview.hand_for = PREVIEW_HAND_PAUSE
-            speed = math.clamp(spin, -1.0, 1.0) * PREVIEW_HAND_SPEED
-        elseif preview.hand_for > 0.0 then
-            preview.hand_for -= dt
-        else
-            speed = PREVIEW_AUTO_SPEED
-        end
-        if speed ~= 0.0 then
-            local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
-            if ok and type(h) == "number" then
-                local turn = if HEADING_IN_RADIANS then dt * speed else dt * speed * RAD
-                ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
-            end
-        end
-        dress_cam_tick(dt, ped)
-        local x, y, z, facing = spot_ahead()
-        local ok_l, lx, ly = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
-        if x ~= nil and ok_l and type(lx) == "number" and type(ly) == "number" then
-            local d = math.sqrt((lx - (x :: number)) ^ 2 + (ly - (y :: number)) ^ 2)
-            if d > PREVIEW_DRIFT then
-                preview.away_for += dt
-            else
-                preview.away_for = 0.0
-            end
-            if preview.away_for > PREVIEW_MOVE_AFTER then
-                preview.away_for = 0.0
-                ViseHelpers.teleport_entity(ped, x :: number, y :: number, z :: number, facing)
-            end
-        end
-    elseif ped ~= nil then
-        log("the look " .. tostring(preview.model) .. " was removed by the game; showing it again")
-        dress_cam_off()
-        preview_clear()
+    local cam = dress_cam_on()
+    local m = cam and open
+    if m ~= mirror_on then
+        mirror_on = m
+        refresh_rows() -- the overlay's copy, or none
     end
-    if preview.failed ~= nil then
-        preview.retry -= dt
-        if preview.retry <= 0.0 then
-            preview.failed = nil
-        end
-    end
-    if preview.pending then
-        preview.pending_for += dt
-        if preview.pending_for > PREVIEW_GIVE_UP then
-            log("the look " .. tostring(preview.model) .. " did not appear in 10 s; trying again")
-            preview.failed = preview.model
-            preview.retry = PREVIEW_RETRY
-            preview_clear()
-        end
+    if not cam then
         return
     end
-    if preview.model == char_model or preview.failed == char_model then
-        return
+    -- Turned by hand with Q / E or the right stick (the list keeps the arrows and the D-pad).
+    local spin = 0.0
+    if vise.input.is_down("Q") then
+        spin += 1.0
     end
-    preview_clear()
-    local x, y, z, facing = spot_ahead()
-    if x == nil then
-        return
+    if vise.input.is_down("E") then
+        spin -= 1.0
     end
-    local model = char_model
-    preview.model = model
-    preview.pending = true
-    preview.pending_for = 0.0
-    log("showing the look " .. model)
-    preview_dir:spawn_async({
-        model = ViseHelpers.model_hash64(model),
-        x = x :: number,
-        y = y :: number,
-        z = z :: number,
-        heading = facing :: number,
-        snap_ground = true,
-        mission_entity = true,
-        block_non_temp_events = true,
-        invincible = true,
-        tag = "vibe_together_preview",
-    }, function(new_ped, err)
-        if preview.model ~= model or not preview.pending then
-            if new_ped ~= nil then
-                preview_dir:delete(new_ped)
-            end
-            return
+    local rx = vise.input.pad_axis("RX")
+    if type(rx) == "number" and math.abs(rx) > 0.25 then
+        spin -= rx
+    end
+    local me = dress_cam.frozen
+    if spin ~= 0.0 and me ~= nil then
+        local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
+        if ok and type(h) == "number" then
+            local turn = math.clamp(spin, -1.0, 1.0) * TURN_SPEED * dt
+            ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", me, h + (if HEADING_IN_RADIANS then turn else turn * RAD))
         end
-        preview.pending = false
-        if new_ped == nil then
-            log("could not show the look " .. model .. ": " .. tostring(err))
-            preview.failed = model
-            preview.retry = PREVIEW_RETRY
-            preview.model = nil
-            return
-        end
-        preview.ped = new_ped
-        ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", new_ped, true)
-        log("the look " .. model .. " is standing in front of you")
-    end)
+    end
 end
 
 -- The body to the editor: for the online character's model (played too) and the
@@ -2420,7 +2310,7 @@ local function update_body(dt: number)
     local looking = (open or app.visible) and tab == 2
     if body_cat == nil then
         body_ask_in -= dt
-        if looking and body_ask_in <= 0.0 then
+        if (looking or char_on) and body_ask_in <= 0.0 then
             body_ask_in = 3.0
             vise.events.emit("vibe_together:body_ask", {})
         end
@@ -2481,6 +2371,35 @@ local function update_body(dt: number)
     end
     body_sent.models = want
 end
+
+-- The story-character route: with "Use the preset's look" on, the body
+-- editor puts the preset's look on your story character (Jason or Lucia; a
+-- look of the other sex brings that person's body) and the Body and Clothing
+-- choices into its own choices for that character, as F5's Save would. Off:
+-- the character's own choices and look come back. Sent on every change, and
+-- every 5 s in case the editor started again.
+local STORY = "vibe_together:story"
+local story_sent = { key = nil :: string?, every = 0.0 }
+local function update_story(dt: number)
+    story_sent.every -= dt
+    local text = if char_on then body_text(body_index(char_model), char_model) else ""
+    local key = tostring(char_on) .. "|" .. char_model .. "|" .. text
+    if key == story_sent.key and story_sent.every > 0.0 then
+        return
+    end
+    if key ~= story_sent.key then
+        log(if char_on then "your story character takes the look of " .. char_model else "your story character's own look")
+    end
+    story_sent.key = key
+    story_sent.every = 5.0
+    vise.events.emit(STORY, { on = char_on, look = if char_on then char_model else "", body = text })
+end
+
+vise.events.on("vibe_together:story_state", function(st)
+    if type(st) == "table" and st.ok == false then
+        log("the body editor cannot put on the look of " .. tostring(st.look) .. " (not on its list of people)")
+    end
+end)
 
 -- The app's tile on the phone's home screen, with the VIbe logo.
 local tile_id = nil
@@ -2658,6 +2577,7 @@ vise.on_tick(function(dt: number)
         update_preview(dt)
         update_character(dt)
         update_body(dt)
+        update_story(dt)
         if state.mode == "hosting" or state.mode == "joined" then
             send_me(dt)
             update_copies()
@@ -2668,6 +2588,8 @@ end)
 vise.ui.on_hud(function()
     if app.visible then
         app:draw()
+    elseif mirror_on and open then
+        mirror:draw()
     end
 end)
 
