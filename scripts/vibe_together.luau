@@ -1198,7 +1198,6 @@ local page = "home" -- the Lobby tab's page: home, join, create or lobby
 local app -- the app beside the phone
 local open = false -- the app on the phone is open
 local on_phone: boolean? = nil -- VIbe can draw on the phone (nil: not heard yet)
-local WINDOW_H = 340 -- the Character tab's window of the look, on the phone
 local sel = 0 -- on the phone: 0 the tabs, n the nth row
 local last_screen = ""
 local phone_was_up = false
@@ -1538,9 +1537,6 @@ local function screen_of()
     end
     if tab == 2 then
         screen.banner = if char_on then model_label(char_model) else "Your story character"
-        if char_on then
-            screen.window = WINDOW_H
-        end
     end
     return screen
 end
@@ -1682,12 +1678,10 @@ end
 
 -- The Character tab's model ----------------------------------------------------
 
--- The look being chosen: it stands where the camera on screen sees it whole,
--- on the left of the picture (the phone is held on the right), facing the
--- camera and turning; the phone's window shows that part of the picture.
--- The phone's own view decides the camera while the phone is up, so the spot
--- is found by asking the game where points would show on screen. If the look
--- leaves the picture (the player turned), it is moved back into it.
+-- The look being chosen stands in front of the camera, facing it and turning,
+-- while the Character tab is open. The view is first person then, so the
+-- player's own body is not in the way. If the player turns away, the look is
+-- moved back in front of them.
 local preview_dir = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 local preview = {
     ped = nil :: string?,
@@ -1696,19 +1690,17 @@ local preview = {
     pending_for = 0.0,
     failed = nil :: string?,
     retry = 0.0,
-    out_for = 0.0, -- how long it has been out of the picture
-    shown = nil :: string?, -- the model last said to be in view (for the log)
-    no_spot = false, -- said once that no spot was found
+    away_for = 0.0, -- how long it has been away from its spot in front of the camera
 }
 -- A look that would not spawn is tried again after this long.
 local PREVIEW_RETRY = 3.0
 -- A spawn that never answers is given up after this long.
 local PREVIEW_GIVE_UP = 10.0
--- Out of the picture this long: moved back into it.
+-- Away from its spot this long (the player turned or walked): moved back.
 local PREVIEW_MOVE_AFTER = 1.0
--- A ped's position is about this far above its feet, and its head this far above it.
-local FEET_BELOW = 1.0
-local HEAD_ABOVE = 0.95
+-- How far in front of the camera the look stands, and how far it may drift.
+local PREVIEW_DIST = 2.4
+local PREVIEW_DRIFT = 1.2
 
 local function preview_clear()
     if preview.model ~= nil or preview.pending then
@@ -1717,97 +1709,87 @@ local function preview_clear()
     preview.ped = nil
     preview.model = nil
     preview.pending = false
-    preview.shown = nil
-    preview.out_for = 0.0
+    preview.away_for = 0.0
 end
 
--- A world point to 0..1 of the screen, or nil off screen.
-local function to_screen(x: number, y: number, z: number): (number?, number?)
-    local bx, by = buffer.create(8), buffer.create(8)
-    local ok, on = ncall("GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD", "v3,buf,buf->b", x, y, z, bx, by)
-    if not ok or on ~= true then
-        return nil, nil
-    end
-    return buffer.readf32(bx, 0), buffer.readf32(by, 0)
+-- First person while the tab is open (follow camera view mode 4); back to
+-- third person (1) when it closes, only if we switched it.
+local fp = { forced = false, tries = 0, wait = 0.0, said = false }
+
+local function first_person_active(): boolean
+    local ok, on = ncall("CAMERA::IS_FIRST_PERSON_CAMERA_ACTIVE", "->b")
+    return ok and on == true
 end
 
--- Where a person standing at (x, y), position height z, shows: true when
--- feet and head are both in the left part of the picture.
-local function fits_left(x: number, y: number, z: number): boolean
-    local fx, fy = to_screen(x, y, z - FEET_BELOW)
-    local hx, hy = to_screen(x, y, z + HEAD_ABOVE)
-    if fx == nil or fy == nil or hx == nil or hy == nil then
-        return false
+local function first_person_tick(dt: number)
+    if first_person_active() then
+        if fp.forced and not fp.said then
+            fp.said = true
+            log("the view is first person while you choose")
+        end
+        return
     end
-    local inside = function(sx: number, sy: number): boolean
-        return sx >= 0.04 and sx <= 0.46 and sy >= 0.04 and sy <= 0.96
+    fp.wait -= dt
+    if fp.wait > 0.0 then
+        return
     end
-    return inside(fx, fy) and inside(hx, hy)
+    if fp.tries >= 3 then
+        if not fp.said then
+            fp.said = true
+            log("could not switch the view to first person (the game kept its own)")
+        end
+        return
+    end
+    fp.tries += 1
+    fp.wait = 0.5
+    local ok, err = ncall("CAMERA::SET_FOLLOW_PED_CAM_VIEW_MODE", "i32->", 4)
+    if ok then
+        fp.forced = true
+    else
+        log("first person: " .. tostring(err))
+    end
 end
 
--- A spot the camera on screen sees whole, on the left: the nearest that
--- fits, at the player's height. Returns x, y, z and a heading facing the
--- camera, or nil.
-local function find_spot(): (number?, number?, number?, number?)
+local function first_person_end()
+    if fp.forced then
+        ncall("CAMERA::SET_FOLLOW_PED_CAM_VIEW_MODE", "i32->", 1)
+        log("the view is back to third person")
+    end
+    fp.forced = false
+    fp.tries = 0
+    fp.wait = 0.0
+    fp.said = false
+end
+
+-- The spot PREVIEW_DIST in front of the camera on screen, at the player's
+-- height, and a heading facing the camera. The player's own heading if the
+-- camera cannot be read.
+local function spot_ahead(): (number?, number?, number?, number?)
     local me = player_ped()
     if me == nil then
         return nil, nil, nil, nil
     end
-    local ok_p, _, _, pz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-    local ok_c, cx, cy = ncall("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
-    local ok_r, _, _, yaw = ncall("CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", 2)
-    if not (ok_p and ok_c and ok_r) or type(yaw) ~= "number" or type(cx) ~= "number" or type(cy) ~= "number" then
+    local ok_p, px, py, pz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
+    if not ok_p or type(px) ~= "number" or type(py) ~= "number" or type(pz) ~= "number" then
         return nil, nil, nil, nil
     end
-    local a = if HEADING_IN_RADIANS then yaw else math.rad(yaw)
-    for _, dist in ipairs({ 2.2, 2.7, 3.2, 3.8, 4.5, 5.5, 6.5 }) do
-        -- From well left of the view's middle toward it (an angle to the
-        -- left is a larger heading).
-        for _, side in ipairs({ 30, 24, 18, 13, 8, 4 }) do
-            local h = a + math.rad(side)
-            local x, y = cx - math.sin(h) * dist, cy + math.cos(h) * dist
-            if fits_left(x, y, pz) then
-                local facing = math.atan2(-(cx - x), cy - y)
-                return x, y, pz, if HEADING_IN_RADIANS then facing else math.deg(facing)
-            end
+    local ok_c, cx, cy = ncall("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
+    local ok_r, _, _, yaw = ncall("CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", 2)
+    local a: number
+    if ok_c and ok_r and type(cx) == "number" and type(cy) == "number" and type(yaw) == "number" then
+        a = if HEADING_IN_RADIANS then yaw else math.rad(yaw)
+    else
+        local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
+        if not ok_h or type(h) ~= "number" then
+            return nil, nil, nil, nil
         end
+        cx, cy = px, py
+        a = if HEADING_IN_RADIANS then h else math.rad(h)
     end
-    return nil, nil, nil, nil
-end
-
--- Asks VIbe for the part of the picture the look stands in, for the
--- phone's window: from its feet to above its head, as wide as the window
--- is shaped. False when the look is not in the picture.
-local function view_of(ped: string): boolean
-    local ok, x, y, z = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
-    if not ok then
-        return false
-    end
-    local fx, fy = to_screen(x, y, z - FEET_BELOW - 0.05)
-    local hx, hy = to_screen(x, y, z + HEAD_ABOVE)
-    if fx == nil or hx == nil or fy == nil or hy == nil then
-        if preview.shown ~= nil then
-            preview.shown = nil
-            log("the look is out of the picture")
-        end
-        return false
-    end
-    local tall = math.abs(fy - hy) * 1.12
-    if tall < 0.02 then
-        return false
-    end
-    local mid_x, mid_y = (fx + hx) / 2, (fy + hy) / 2
-    if preview.shown ~= preview.model then
-        preview.shown = preview.model
-        log(string.format("the look is in the picture at %.2f, %.2f (%.0f%% of its height)", mid_x, mid_y, tall * 100))
-    end
-    if open then
-        -- The window is 456 by WINDOW_H on a 512 by 1024 screen; the frame
-        -- is about 16:9, so a part `tall` high is this wide to keep the shape.
-        local wide = tall * (456 / WINDOW_H) * (9 / 16)
-        vise.events.emit(PHONE, { op = "view", x = mid_x - wide / 2, y = mid_y - tall / 2, w = wide, h = tall })
-    end
-    return true
+    -- Forward for heading a is (-sin a, cos a); facing back toward the camera is a + pi.
+    local x, y = cx - math.sin(a) * PREVIEW_DIST, cy + math.cos(a) * PREVIEW_DIST
+    local facing = a + math.pi
+    return x, y, pz, if HEADING_IN_RADIANS then facing else math.deg(facing)
 end
 
 local function update_preview(dt: number)
@@ -1815,8 +1797,10 @@ local function update_preview(dt: number)
     local want = (open or app.visible) and tab == 2 and char_on and vise.native.available()
     if not want then
         preview_clear()
+        first_person_end()
         return
     end
+    first_person_tick(dt)
     local ped = preview.ped
     if ped ~= nil and exists(ped) then
         local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
@@ -1824,17 +1808,18 @@ local function update_preview(dt: number)
             local turn = if HEADING_IN_RADIANS then dt * 0.8 else dt * 0.8 * RAD
             ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
         end
-        if view_of(ped) then
-            preview.out_for = 0.0
-        else
-            preview.out_for += dt
-            if preview.out_for > PREVIEW_MOVE_AFTER then
-                preview.out_for = 0.0
-                local x, y, z, facing = find_spot()
-                if x ~= nil then
-                    ViseHelpers.teleport_entity(ped, x :: number, y :: number, z :: number, facing)
-                    log("moved the look back into the picture")
-                end
+        local x, y, z, facing = spot_ahead()
+        local ok_l, lx, ly = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+        if x ~= nil and ok_l and type(lx) == "number" and type(ly) == "number" then
+            local d = math.sqrt((lx - (x :: number)) ^ 2 + (ly - (y :: number)) ^ 2)
+            if d > PREVIEW_DRIFT then
+                preview.away_for += dt
+            else
+                preview.away_for = 0.0
+            end
+            if preview.away_for > PREVIEW_MOVE_AFTER then
+                preview.away_for = 0.0
+                ViseHelpers.teleport_entity(ped, x :: number, y :: number, z :: number, facing)
             end
         end
     elseif ped ~= nil then
@@ -1861,29 +1846,9 @@ local function update_preview(dt: number)
         return
     end
     preview_clear()
-    local me = player_ped()
-    if me == nil then
-        return
-    end
-    local x, y, z, facing = find_spot()
+    local x, y, z, facing = spot_ahead()
     if x == nil then
-        -- Nowhere the camera sees a whole person (a wall close in front):
-        -- in front of the player, as the look first stood; moved into the
-        -- picture once the view opens up.
-        if not preview.no_spot then
-            preview.no_spot = true
-            log("no spot in the picture shows a whole person here; the look stands in front of you")
-        end
-        local ok, px, py, pz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-        local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
-        if not ok or not ok_h then
-            return
-        end
-        local rad = if HEADING_IN_RADIANS then h else h / RAD
-        x, y, z = px - math.sin(rad) * 2.4, py + math.cos(rad) * 2.4, pz
-        facing = h + (if HEADING_IN_RADIANS then math.pi else 180.0)
-    else
-        preview.no_spot = false
+        return
     end
     local model = char_model
     preview.model = model
