@@ -30,14 +30,17 @@ The app has two tabs:
   setting is not changed, and closing the tab gives the view back). Turn the
   preset by hand with **Q / E** or the right stick. Under the preset, two tabs:
   - **Body**: height, body fat, muscle, body sliders, skin tone and tattoos,
-    a line each, through the body editor that comes with VIbe Together.
+    a line each, through the body editor that comes with VIbe Together, and
+    **Hair**: hairstyle (length comes from the style), hair colour, facial
+    hair, its colour and eyebrows. A second after a change, the preset (and
+    your own character) is dressed again in what they wear, so the game
+    builds them anew with the new body, face included.
     Height only goes taller than the preset's own; while it is on, other
     people in the world of the same model wear the same body.
   - **Clothing**: a line for each kind of the body editor's catalog (clothes,
     hats, glasses, jewellery, hair, makeup ...) with what is worn in it, and
     a colour line under it. A Man gets men's and anyone's pieces, a Woman
-    women's and anyone's. Facial hair, beard and brow colour and eyebrows
-    are left out for now: on presets they can make the face invisible. A
+    women's and anyone's. A
     piece that does not stay on a preset (the game keeps taking it off) is
     found by the body editor, no longer put on, and hidden on that preset;
     **Offer hidden pieces again** brings them back.

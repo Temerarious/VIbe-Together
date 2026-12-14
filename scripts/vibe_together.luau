@@ -962,10 +962,11 @@ local function set_dress(b: number, k: number, v: any)
     body_rev += 1
 end
 
--- Kinds that sit on the face. On a look of the world (not a story character)
--- choosing one takes off parts of the look's own face, and the face can go
--- invisible; left out until the body editor keeps the face.
-local FACE_KINDS = { [33] = true, [34] = true, [35] = true }
+-- Kinds left out of the wardrobe: none now. Facial hair, its colour and the
+-- eyebrows were (choosing one took parts of a preset's face off and the face
+-- went), but that was a woman's piece on a man's body or the face not built
+-- anew after a change; both are handled (wearable, the editor's fresh build).
+local FACE_KINDS: { [number]: boolean } = {}
 
 -- Pieces that do not stay on a preset (the body editor tells: the game keeps
 -- taking them off, and the editor kept dressing the preset anew - the clothes
@@ -1122,8 +1123,9 @@ end
 -- The Clothing tab: a line for each kind, with what is worn in it; a Colour
 -- line under a kind whose piece comes in more than one.
 -- Hair goes on the Body tab (Hairstyles is where length comes from: there
--- is no length slider), the rest of the wardrobe on the Clothing tab.
-local HAIR_KINDS = { [31] = true, [32] = true }
+-- is no length slider; Hair Color, Facial Hair, its colour and Eyebrows),
+-- the rest of the wardrobe on the Clothing tab.
+local HAIR_KINDS = { [31] = true, [32] = true, [33] = true, [34] = true, [35] = true }
 
 -- hair: true for the hair kinds only (Body tab), false for all but them.
 local function wardrobe_rows(add, b: number, hair: boolean?)
@@ -1167,6 +1169,9 @@ local function wardrobe_rows(add, b: number, hair: boolean?)
             if #fitting(st) > 0 then
                 table.insert(shown, st)
             end
+        end
+        if #shown == 0 and cur == nil then
+            continue -- nothing of this kind for this body (a woman's facial hair)
         end
         -- "None" only where nothing shows that should not: hair and the like,
         -- and the accessories (hats off), not the main clothes.
@@ -2143,17 +2148,7 @@ local preview = {
     retry = 0.0,
     away_for = 0.0, -- how long it has been away from its spot in front of the camera
     hand_for = 0.0, -- the slow turn waits this long after a turn by hand
-    body = nil :: string?, -- the body it was shown with
-    check_in = 0.0, -- the body is compared again in this long
-    fresh_in = -1.0, -- shown again from scratch in this long (-1: not due)
 }
--- A preset's face does not take a change of body live: the body editor puts
--- skin tone and shape into an appearance already built, and the game shows the
--- face again only when it builds the appearance anew (the face is there when
--- the preset first appears, goes with a change, comes back when the game
--- dresses them anew). So once the body has not changed for this long, the
--- preset is shown again from scratch, built by the game with its new body.
-local PREVIEW_FRESH_AFTER = 1.0
 -- Turning (radians a second): by hand (Q / E, right stick), and by itself.
 local PREVIEW_HAND_SPEED = 2.2
 local PREVIEW_AUTO_SPEED = 0.8
@@ -2351,24 +2346,6 @@ local function update_preview(dt: number)
                 ViseHelpers.teleport_entity(ped, x :: number, y :: number, z :: number, facing)
             end
         end
-        -- A changed body: shown again from scratch once it settles (see PREVIEW_FRESH_AFTER).
-        preview.check_in -= dt
-        if preview.check_in <= 0.0 and preview.model ~= nil then
-            preview.check_in = 0.3
-            local now = body_text(body_index(preview.model :: string), preview.model)
-            if now ~= preview.body then
-                preview.body = now
-                preview.fresh_in = PREVIEW_FRESH_AFTER
-            end
-        end
-        if preview.fresh_in >= 0.0 then
-            preview.fresh_in -= dt
-            if preview.fresh_in < 0.0 then
-                log("showing the look again so the game builds it, face included, with the new body")
-                preview_clear()
-                return
-            end
-        end
     elseif ped ~= nil then
         log("the look " .. tostring(preview.model) .. " was removed by the game; showing it again")
         dress_cam_off()
@@ -2430,9 +2407,6 @@ local function update_preview(dt: number)
             return
         end
         preview.ped = new_ped
-        preview.body = body_text(body_index(model), model)
-        preview.check_in = 0.3
-        preview.fresh_in = -1.0
         ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", new_ped, true)
         log("the look " .. model .. " is standing in front of you")
     end)
