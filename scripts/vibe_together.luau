@@ -1871,10 +1871,33 @@ local DOCK_BLOCK: { number } = {
     0x4CF871D0, 0x0F39B3D4, 0x972F8D1E, 0xE8342FF2, 0x580C4473, 0xF1301666, 0xAC4BD4F1, -- phone, radar, wheels, HUD
     0xD9D0E1C0, 0x8FFC75D6, 0xCEFD9220, 0x07CE1E61, 0xF84FA74F, 0xB2F377E8, 0xE30CD707, -- jump .. reload
     0xDE794E3E, 0xDB096B85, 0x06052D11, 0x7DCA9C75, 0xB73BCA77, 0xF19BE385, 0x9469BE68, -- cover .. draw weapon
-    0xCEE12B50, 0xD0842EDF, 0xF78D7337, 0x7F8D09B8, 0x9959A6F0, 0xF8982F00, -- special .. lock-on
+    0xCEE12B50, 0x7F8D09B8, 0x9959A6F0, 0xF8982F00, -- special .. lock-on (next / previous weapon: WHEEL)
     0xF63A17F9, 0x26A18F47, 0x09A92B8B, 0xF6BB7378, 0x424BD2D2, 0xFEFAB9B4, 0x63A0D258, -- lock-on options .. horn
     0x65D24C98, 0x22E0F7E7, 0x9785CE13, 0x889A626F, 0x4D8FB4C1, 0xFDA83190, -- handbrake .. move
 }
+-- The mouse wheel: the game reads it as its next / previous weapon actions
+-- (VISE ui_kit's list); the app reads them, then keeps them from the game
+-- for the frame (no weapon change while choosing).
+local WHEEL_DOWN, WHEEL_UP = 0xD0842EDF, 0xF78D7337
+local wheel_said = false
+local function wheel(): number
+    local d = 0
+    local ok_d, down = pcall(vise.native.call, "PAD::IS_CONTROL_JUST_PRESSED", "i32,u32->b", 0, WHEEL_DOWN)
+    local ok_u, up = pcall(vise.native.call, "PAD::IS_CONTROL_JUST_PRESSED", "i32,u32->b", 0, WHEEL_UP)
+    if ok_d and down == true then
+        d = 1
+    elseif ok_u and up == true then
+        d = -1
+    end
+    pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, WHEEL_DOWN, false)
+    pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, WHEEL_UP, false)
+    if d ~= 0 and not wheel_said then
+        wheel_said = true
+        log("the mouse wheel moves through the list")
+    end
+    return d
+end
+
 local function dock_block()
     for _, h in ipairs(DOCK_BLOCK) do
         pcall(vise.native.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, h, false)
@@ -2325,9 +2348,10 @@ end
 -- title meanwhile).
 local function phone_input()
     local row = if sel > 0 then rows[sel] else nil
-    if pressed("DOWN", "DPAD_DOWN") then
+    local w = wheel()
+    if pressed("DOWN", "DPAD_DOWN") or w > 0 then
         sel = next_row(sel, 1) or sel
-    elseif pressed("UP", "DPAD_UP") then
+    elseif pressed("UP", "DPAD_UP") or w < 0 then
         sel = next_row(sel, -1) or 0
     elseif pressed("LEFT", "DPAD_LEFT") or pressed("RIGHT", "DPAD_RIGHT") then
         local step = if vise.input.just_pressed("LEFT") or vise.input.pad_just_pressed("DPAD_LEFT") then -1 else 1
@@ -2521,6 +2545,21 @@ local function update_preview(dt: number)
         return
     end
     local cam = dress_cam_on()
+    if cam and open and not docked then
+        -- The game turns the phone in the hand to whatever camera draws the
+        -- picture (the arm twisted to show it to this one). So the phone is
+        -- put down while the camera is on: the app goes on the screen
+        -- (docked, the same keys), the phone's screen is let go, and the
+        -- character's task (the phone in hand) is ended. The phone's button
+        -- is kept from the game meanwhile (DOCK_BLOCK).
+        docked = true
+        vise.events.emit(PHONE, { op = "hide" })
+        local me = player_ped()
+        if me ~= nil then
+            ncall("TASK::CLEAR_PED_TASKS", "h,b->", me, true)
+        end
+        log("the phone is put down while the camera is on; VIbe Together stays on the screen")
+    end
     local m = cam and open
     if m ~= mirror_on then
         mirror_on = m
