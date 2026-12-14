@@ -2042,6 +2042,13 @@ end
 -- getting into a vehicle or the script stopping hands the view straight back
 -- to the game's camera. The player holds still meanwhile.
 local DRESS_CAM = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
+-- Where the dressing camera sits: at the player's eyes, just in front of the
+-- face and behind the phone in their hand, so the phone and the look are both
+-- in view (as in first person). Tuned by testing:
+local EYE_UP = 0.65 -- the eyes, above the ped's position (m)
+local EYE_FORWARD = 0.08 -- in front of the eyes, toward the look (m; the phone is ~0.3 m out)
+local CAM_TILT = math.rad(-12) -- down from the look's middle, to bring the phone into view
+local CAM_FOV = 70.0 -- vertical field of view (degrees): the phone low in front and the whole look
 local ROT_ORDER_ZYX = 2
 local dress_cam = { handle = nil :: number?, frozen = nil :: any, failed = 0.0, said = false }
 
@@ -2106,22 +2113,22 @@ local function dress_cam_tick(dt: number, look: string)
         dress_cam_off()
         return
     end
-    -- From 0.3 m in front of the player's eyes toward the look, aimed at its middle.
+    -- From the player's eyes toward the look, aimed below its middle (see EYE_UP ...).
     local dx, dy = lx - (px :: number), ly - (py :: number)
     local flat = math.sqrt(dx * dx + dy * dy)
     if flat < 0.5 then
         return
     end
-    local cx, cy, cz = (px :: number) + dx / flat * 0.3, (py :: number) + dy / flat * 0.3, (pz :: number) + 0.55
+    local cx, cy, cz = (px :: number) + dx / flat * EYE_FORWARD, (py :: number) + dy / flat * EYE_FORWARD, (pz :: number) + EYE_UP
     local tz = lz + 0.1
     local yaw = math.atan2(-(lx - cx), ly - cy)
-    local pitch = math.atan2(tz - cz, flat - 0.3)
+    local pitch = math.atan2(tz - cz, flat - EYE_FORWARD) + CAM_TILT
     if dress_cam.handle == nil then
         if dress_cam.failed > 0.0 then
             dress_cam.failed -= dt
             return
         end
-        local ok, cam = pcall(vise.native.call, "CAMERA::CREATE_CAMERA_WITH_PARAMS", "u32,v3,v3,f32,b,i32->i32", DRESS_CAM, cx, cy, cz, pitch, 0.0, yaw, 55.0, true, ROT_ORDER_ZYX)
+        local ok, cam = pcall(vise.native.call, "CAMERA::CREATE_CAMERA_WITH_PARAMS", "u32,v3,v3,f32,b,i32->i32", DRESS_CAM, cx, cy, cz, pitch, 0.0, yaw, CAM_FOV, true, ROT_ORDER_ZYX)
         if not ok or type(cam) ~= "number" or cam == 0 then
             dress_cam.failed = 5.0
             if not dress_cam.said then
@@ -2138,7 +2145,7 @@ local function dress_cam_tick(dt: number, look: string)
             pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", me, true)
             dress_cam.frozen = me
         end
-        log("the dressing camera is on")
+        log(string.format("the dressing camera is on, at your eyes (%.2f m up, %.2f m forward, %.0f° tilt, %.0f° view)", EYE_UP, EYE_FORWARD, math.deg(CAM_TILT), CAM_FOV))
         return
     end
     local cam = dress_cam.handle :: number
