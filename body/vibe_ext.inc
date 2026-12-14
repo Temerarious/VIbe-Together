@@ -54,6 +54,7 @@ std::vector<uint16_t> g_tattoos;                  // the catalog's tattoos: indi
 vise_handle_t g_sub_body{}, g_sub_ask{};
 bool g_ask = false;
 void send_kind(int kind, int from);
+void report(uint64_t model);
 
 // The played person of this model wears its edit too (npc_world_tick).
 bool lets_player(uint64_t model) { return model && g_player.count(model) != 0; }
@@ -406,6 +407,57 @@ void tick()
         g_put[model] = want.text;
         logf("vibe together: body for model %016llx%s - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds, %zu tattoos", static_cast<unsigned long long>(model),
              want.player ? " (played too)" : "", e.size, e.skin, e.ctl.size(), e.wear.kinds.size(), e.wear.has(TATTOO_KIND) ? e.wear.kinds.at(TATTOO_KIND).size() : size_t(0));
+    }
+    static double reported_at = 0;
+    if (g_now - reported_at > 1.0) {  // a person of the model may come into the world later: looked for once a second
+        reported_at = g_now;
+        for (const auto& [model, text] : g_put)
+            report(model);
+    }
+}
+
+// Once per body asked for: what a person of the model wears, piece by piece (its place, the kind that place counts
+// as, and whether the game calls it clothes or the body's own), and which pieces the wardrobe choices take off.
+// Finds why a look can lose its body: a person of the world often wears legs and trousers, or torso and top, as one
+// piece in a clothing place.
+std::unordered_map<uint64_t, std::string> g_said;  // model -> the text last reported
+void report(uint64_t model)
+{
+    const auto put = g_put.find(model);
+    NpcEdit* e = find_edit(model);
+    if (put == g_put.end() || !e || e->wear.empty())
+        return;
+    if (const auto it = g_said.find(model); it != g_said.end() && it->second == put->second)
+        return;
+    for (const auto& [p, h] : peds_of_model(model, vise::NativeHandle{})) {
+        if (!p)
+            continue;
+        const auto worn = capture(h);
+        if (worn.size() < 3)
+            continue;
+        const auto merged = wd_merge(worn, e->wear, false);
+        std::string l;
+        int off = 0;
+        for (const Item& i : worn) {
+            const bool stays = std::any_of(merged.begin(), merged.end(), [&](const Item& x) { return x.h == i.h; });
+            off += stays ? 0 : 1;
+            const int k = wd_kind_of(i.h);
+            char b[96];
+            snprintf(b, sizeof b, " %08x place %08x kind %d %s%s,", i.h, wd_slot(i.h), k, pg_cls(i.h) == 2 ? "own" : pg_cls(i.h) == 1 ? "clothes" : "unknown",
+                     stays ? "" : " OFF");
+            l += b;
+        }
+        std::string added;
+        for (const Item& x : merged)
+            if (std::none_of(worn.begin(), worn.end(), [&](const Item& i) { return i.h == x.h; })) {
+                char b[48];
+                snprintf(b, sizeof b, " %08x (kind %d),", x.h, wd_kind_of(x.h));
+                added += b;
+            }
+        logf("vibe together: a person of model %016llx wears %zu pieces, %d come off for the wardrobe:%s", static_cast<unsigned long long>(model), worn.size(), off, l.c_str());
+        logf("vibe together: and these go on:%s", added.empty() ? " none" : added.c_str());
+        g_said[model] = put->second;
+        return;
     }
 }
 
