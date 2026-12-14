@@ -2285,11 +2285,68 @@ local function close_app()
     last_screen = ""
 end
 
+-- Closing the phone when the app opens from it: the app goes on the screen
+-- (docked, the panel in a phone frame, the same keys) and the phone's own EXIT
+-- is pressed for the player - the game's menu "back" action (VISE ui_kit's
+-- back family; the phone's button that opens it did nothing: 7 presses in
+-- 0.5.5), a frame at a time with PAD::SET_CONTROL_VALUE_NEXT_FRAME, until the
+-- game says the phone is down. Given up after 3 s.
+local BACK_ACTIONS = { 0x308588E6, 0x22A3B800, 0x156F7119 }
+local phone_away = { on = false, t = 0.0, presses = 0, gap = 0.0 }
+local function put_phone_away()
+    phone_away = { on = true, t = 0.0, presses = 0, gap = 0.15 }
+end
+-- On each frame while under way; true once done (or given up).
+local function phone_away_tick(dt: number): boolean
+    if not phone_away.on then
+        return true
+    end
+    phone_away.t += dt
+    phone_away.gap -= dt
+    local up = phone_up()
+    if up == false and phone_away.presses > 0 then
+        phone_away.on = false
+        local h = BACK_ACTIONS[(phone_away.presses - 1) % #BACK_ACTIONS + 1]
+        log(string.format("the phone is closed (back action %08x, %d presses); VIbe Together is on the screen", h, phone_away.presses))
+        return true
+    end
+    if phone_away.t > 3.0 or (up == nil and phone_away.presses >= #BACK_ACTIONS) then
+        phone_away.on = false
+        log("the phone did not close (" .. tostring(phone_away.presses) .. " presses of back) - close it with its EXIT; VIbe Together stays on the screen")
+        return true
+    end
+    if phone_away.gap <= 0.0 then
+        -- One press of one of the back actions; the next one after a pause.
+        phone_away.gap = 0.3
+        phone_away.presses += 1
+        local h = BACK_ACTIONS[(phone_away.presses - 1) % #BACK_ACTIONS + 1]
+        pcall(vise.native.call, "PAD::ENABLE_CONTROL_ACTION", "i32,u32,b->", 0, h, true)
+        pcall(vise.native.call, "PAD::SET_CONTROL_VALUE_NEXT_FRAME", "i32,u32,f32->b", 0, h, 1.0)
+    end
+    return false
+end
+
 -- from_tile: opened from the phone's own tile, so the phone is up whatever
 -- the game says this frame; the app goes on the phone. F7 opens it beside the
 -- phone when the phone is down.
 local function open_app(from_tile: boolean?)
-    if on_phone and (from_tile == true or phone_up() ~= false) then
+    if from_tile == true then
+        -- Opened from the phone: the app on the screen, the phone closed.
+        vise.events.emit(PHONE, { op = "hide" })
+        app.visible = false
+        open = true
+        docked = true
+        phone_was_up = false
+        opened_for = 0.0
+        checked = true
+        sel = 0
+        browsing = tab == 2
+        last_screen = ""
+        show_screen()
+        put_phone_away()
+        return
+    end
+    if on_phone and phone_up() ~= false then
         app.visible = false
         open = true
         phone_was_up = false
@@ -2389,10 +2446,12 @@ local function update_app(dt: number)
                 return
             end
         end
-        if docked then
+        if docked and phone_away_tick(dt) then
             dock_block()
         end
-        phone_input()
+        if not phone_away.on then
+            phone_input() -- (not while the phone is being closed: back would close the app too)
+        end
     elseif app.visible then
         local input = app:handle_input()
         if input == "accept" or input == "left" or input == "right" then
