@@ -1389,6 +1389,36 @@ local function body_text(b: number, model: string?): string
             table.insert(lines, "ink " .. tostring(t))
         end
     end
+    -- The story character's further controls: face shape, bounce, clothes fit
+    -- (raw values, as the editor's file has them), skin extras, any colour.
+    for _, group in ipairs({ "face", "jiggle", "fit" }) do
+        local g = s[group]
+        if type(g) == "table" then
+            for key, v in pairs(g) do
+                if type(v) == "number" then
+                    table.insert(lines, string.format("%s %s %.3f", group, key, v))
+                end
+            end
+        end
+    end
+    if type(s.warmth) == "number" and s.warmth ~= 0 then
+        table.insert(lines, "warmth " .. tostring(s.warmth))
+    end
+    if type(s.wet) == "number" and s.wet > 0 then
+        table.insert(lines, "wet " .. tostring(s.wet))
+    end
+    if type(s.marks) == "number" and s.marks > 0 then
+        table.insert(lines, "marks " .. tostring(s.marks))
+    end
+    if type(s.hc) == "table" then
+        for t = 0, 1 do
+            local c = s.hc[tostring(t)]
+            if type(c) == "table" and c.on == true then
+                table.insert(lines, string.format("haircol %d 1 %d %d %d %d %d %d %d %d", t, c.h or 0, c.s or 85, c.v or 65,
+                    if c.tip == true then 1 else 0, c.th or 45, c.ts or 70, c.tv or 85, c.streak or 0))
+            end
+        end
+    end
     wardrobe_lines(b, lines, model)
     table.sort(lines)
     return table.concat(lines, "\n")
@@ -1400,6 +1430,166 @@ local function has_tattoo(b: number, t: number): number?
         return nil
     end
     return table.find(list, t)
+end
+
+local choice_raw, control_group, colour_rows -- (below)
+-- Skin extras and any colour: the values themselves are kept (not indices).
+local SKIN_VALUES_ALL = { 0 } -- the first value of a list is the look's own
+for v = -100, 100, 10 do
+    if v ~= 0 then
+        table.insert(SKIN_VALUES_ALL, v)
+    end
+end
+local WET_VALUES = {}
+for v = 0, 100, 10 do
+    table.insert(WET_VALUES, v)
+end
+-- Freckles and moles left off, by zone (bits: 1 face, 2 upper body, 4 legs).
+local MARKS_VALUES = { 0, 1, 2, 4, 3, 5, 6, 7 }
+local MARKS_LABELS = {
+    [0] = "As the look has them",
+    [1] = "Off on the face",
+    [2] = "Off on the body",
+    [4] = "Off on the legs",
+    [3] = "Off: face, body",
+    [5] = "Off: face, legs",
+    [6] = "Off: body, legs",
+    [7] = "Off everywhere",
+}
+local PERCENT_VALUES = {}
+for v = 0, 100, 10 do
+    table.insert(PERCENT_VALUES, v)
+end
+local BRIGHT_VALUES = {}
+for v = 0, 100, 5 do
+    table.insert(BRIGHT_VALUES, v)
+end
+local HUE_NAMES = { "Red", "Scarlet", "Orange", "Amber", "Yellow", "Lime", "Chartreuse", "Leaf", "Green", "Emerald", "Spring", "Aqua",
+    "Cyan", "Sky", "Azure", "Cobalt", "Blue", "Indigo", "Violet", "Purple", "Magenta", "Fuchsia", "Pink", "Rose" }
+local HUE_VALUES = {}
+for i = 0, 23 do
+    table.insert(HUE_VALUES, i * 15)
+end
+
+-- The place of v in values (the nearest).
+local function nearest(values: { number }, v: number): number
+    local best, at = math.huge, 1
+    for i, x in ipairs(values) do
+        if math.abs(x - v) < best then
+            best, at = math.abs(x - v), i
+        end
+    end
+    return at
+end
+
+-- A choice row over raw values kept in s[key] (values[1] is the look's own).
+choice_raw = function(add, s: any, b: number, label: string, key: string, values: { number }, name: (number) -> string, into: any?)
+    local t = into or s
+    local labels = {}
+    for i, v in ipairs(values) do
+        labels[i] = name(v)
+    end
+    local own = values[1]
+    add({
+        kind = "choice",
+        label = label,
+        choices = labels,
+        value = nearest(values, if type(t[key]) == "number" then t[key] else own),
+        on_change = function(v)
+            t[key] = if values[v] == own and into == nil then nil else values[v]
+            save_shape(b)
+        end,
+    })
+end
+
+-- A group of the editor's controls (face shape, bounce, clothes fit): ten
+-- steps from its low to its high, and its own value ("Own", not sent).
+control_group = function(add, s: any, b: number, title: string, group: string)
+    local list = body_cat and body_cat[group]
+    if type(list) ~= "table" or #list == 0 then
+        return
+    end
+    add({ kind = "header", label = title })
+    s[group] = if type(s[group]) == "table" then s[group] else {}
+    local g = s[group]
+    for _, c in ipairs(list) do
+        local values, labels = { c.own }, { "Own" }
+        for i = 0, 10 do
+            local v = c.lo + (c.hi - c.lo) * i / 10
+            if math.abs(v - c.own) > 1e-4 then
+                table.insert(values, v)
+                local shown = if c.unit == "" then string.format("%.2f", v) else string.format("%+.1f", v) .. " " .. c.unit
+                table.insert(labels, (string.gsub(shown, "%.0 ", " ")))
+            end
+        end
+        add({
+            kind = "choice",
+            label = c.label,
+            choices = labels,
+            value = if type(g[c.key]) == "number" then nearest(values, g[c.key]) else 1,
+            on_change = function(v)
+                g[c.key] = if v > 1 then values[v] else nil
+                save_shape(b)
+            end,
+        })
+    end
+end
+
+-- Any colour for the hair (t 0) or the beard, brows and chest hair (t 1),
+-- as the editor's F5 has it: hue, strength, brightness, tips, streaks.
+colour_rows = function(add, b: number)
+    if body_cat == nil then
+        return
+    end
+    local s = shapes[b]
+    s.hc = if type(s.hc) == "table" then s.hc else {}
+    for t = 0, 1 do
+        local key = tostring(t)
+        local c = if type(s.hc[key]) == "table" then s.hc[key] else { on = false }
+        s.hc[key] = c
+        local what = if t == 0 then "hair" else "beard & brow"
+        add({
+            kind = "toggle",
+            label = "Any " .. what .. " colour",
+            value = c.on == true,
+            on_change = function(v)
+                c.on = v == true
+                c.h, c.s, c.v = c.h or 0, c.s or 85, c.v or 65
+                c.th, c.ts, c.tv, c.streak = c.th or 45, c.ts or 70, c.tv or 85, c.streak or 0
+                save_shape(b)
+            end,
+        })
+        if c.on == true then
+            local function hue(label: string, k: string)
+                choice_raw(add, s, b, label, k, HUE_VALUES, function(v)
+                    return HUE_NAMES[v // 15 + 1]
+                end, c)
+            end
+            local function pct(label: string, k: string, values: { number })
+                choice_raw(add, s, b, label, k, values, function(v)
+                    return tostring(v) .. "%"
+                end, c)
+            end
+            hue("   Hue", "h")
+            pct("   Strength", "s", PERCENT_VALUES)
+            pct("   Brightness", "v", BRIGHT_VALUES)
+            add({
+                kind = "toggle",
+                label = "   Tips of their own",
+                value = c.tip == true,
+                on_change = function(v)
+                    c.tip = v == true
+                    save_shape(b)
+                end,
+            })
+            if c.tip == true then
+                hue("   Tip hue", "th")
+                pct("   Tip strength", "ts", PERCENT_VALUES)
+                pct("   Tip brightness", "tv", BRIGHT_VALUES)
+            end
+            pct("   Streaks", "streak", PERCENT_VALUES)
+        end
+    end
 end
 
 -- Rows for the Character tab.
@@ -1446,6 +1636,20 @@ local function body_rows(add, b: number)
             end
         end
     end
+    -- Skin: warmth, wet look, freckles and moles.
+    choice_raw(add, s, b, "Skin warmth", "warmth", SKIN_VALUES_ALL, function(v)
+        return if v == 0 then "Own" else (if v > 0 then "+" else "") .. tostring(v)
+    end)
+    choice_raw(add, s, b, "Wet look", "wet", WET_VALUES, function(v)
+        return if v == 0 then "Own" else tostring(v) .. "%"
+    end)
+    choice_raw(add, s, b, "Freckles & moles", "marks", MARKS_VALUES, function(v)
+        return MARKS_LABELS[v] or "As the look has them"
+    end)
+    -- The story character's further controls, from the editor's catalog.
+    control_group(add, s, b, "Face shape", "face")
+    control_group(add, s, b, "Bounce", "jiggle")
+    control_group(add, s, b, "Clothes fit", "fit")
     -- Tattoos: the editor's catalog by body place (several at once).
     local td = kind_data[WARDROBE_TATTOOS]
     if td == nil then
@@ -1528,6 +1732,18 @@ vise.events.on("vibe_together:body_catalog", function(cat)
     end
     local fresh = body_cat == nil
     cat.pairs = entries_of(cat.pairs, "\n")
+    -- "key|label|low|high|own|unit" lines (an older editor: none)
+    for _, group in ipairs({ "face", "jiggle", "fit" }) do
+        local list = {}
+        for _, line in ipairs(entries_of(cat[group], "\n")) do
+            local f = string.split(line, "|")
+            local lo, hi, own = tonumber(f[3]), tonumber(f[4]), tonumber(f[5])
+            if #f >= 5 and lo ~= nil and hi ~= nil and own ~= nil and hi > lo then
+                table.insert(list, { key = f[1], label = f[2], lo = lo, hi = hi, own = own, unit = f[6] or "" })
+            end
+        end
+        cat[group] = list
+    end
     body_cat = cat
     wardrobe_catalog(cat)
     body_rev += 1 -- the rows show what the editor offers
@@ -1772,6 +1988,7 @@ local function character_rows(add)
     if edit_tab == 1 then
         body_rows(add, body)
         wardrobe_rows(add, body, true)
+        colour_rows(add, body)
     else
         wardrobe_rows(add, body)
     end
@@ -2644,8 +2861,19 @@ local function pfont(size: number): number?
     return vise.ui.load_font(PANEL_FONT, math.clamp(math.floor(size * panel.s + 0.5), 6, 128))
 end
 
+-- The overlay's font has the basic characters only (others showed as "?"):
+-- the phone's arrows and quotes in plain ones.
+local PANEL_PLAIN = { ["‹"] = "<", ["›"] = ">", ["↑↓"] = "Up/Down", ["◀▶"] = "Left/Right", ["…"] = "...", ["•"] = "*", ["’"] = "'" }
+local function plain(t: string): string
+    for from, to in pairs(PANEL_PLAIN) do
+        t = (string.gsub(t, from, to))
+    end
+    return t
+end
+
 -- Width in screen units (512 across).
 local function pmeasure(t: string, size: number): number
+    t = plain(t)
     local f = pfont(size)
     local w = vise.ui.measure_text(t, f)
     return w / panel.s
@@ -2653,6 +2881,7 @@ end
 
 -- Text with its baseline at y (as the plugin's painter), cut at max_w.
 local function ptext(x: number, y: number, size: number, c: { number }, t: string, max_w: number?, bold: boolean?)
+    t = plain(t)
     local f = pfont(size)
     local sx, sy = panel.x + x * panel.s, panel.y + (y - size * 0.80) * panel.s
     local clip = max_w ~= nil and pmeasure(t, size) > (max_w :: number)

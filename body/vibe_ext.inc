@@ -253,8 +253,24 @@ void send_catalog()
     for (int k = 0; k < WD_N; ++k)
         kinds += (kinds.empty() ? "" : "\n") + std::to_string(k) + "|" + entry(wd::CATS[k].name) + "|" + std::to_string(count[k]) + "|" +
                  (wd::CATS[k].group ? "1" : "0");
-    const std::string j = "{\"version\":2,\"size_min\":" + std::to_string(CC_MIN_SIZE) + ",\"size_max\":" + std::to_string(CC_MAX_SIZE) +
-                          ",\"pairs\":" + quote(pairs) + ",\"kinds\":" + quote(kinds) + "}";
+    // The story character's further controls (sculpt.inc, jiggle.inc, fit.inc): key|label|low|high|its own value|unit
+    std::string face, jig, fit;
+    const auto num = [](float v) {
+        char b[24];
+        snprintf(b, sizeof b, "%g", v);
+        return std::string(b);
+    };
+    for (int c = 0; c < FS_N; ++c)
+        face += (face.empty() ? "" : "\n") + std::string(FS_CTLS[c].key) + "|" + entry(FS_CTLS[c].label) + "|" + num(FS_CTLS[c].lo) + "|" + num(FS_CTLS[c].hi) + "|0|" +
+                (FS_CTLS[c].kind <= FS_SA ? "%" : "mm");
+    for (int c = 0; c < JG_N; ++c)
+        jig += (jig.empty() ? "" : "\n") + std::string(JG_CTLS[c].key) + "|" + entry(JG_CTLS[c].label) + "|" + num(JG_CTLS[c].lo) + "|" + num(JG_CTLS[c].hi) + "|" +
+               num(JG_CTLS[c].def) + "|";
+    for (int c = 0; c < CF_N; ++c)
+        fit += (fit.empty() ? "" : "\n") + std::string(CF_CTLS[c].key) + "|" + entry(CF_CTLS[c].label) + "|" + num(CF_CTLS[c].lo) + "|" + num(FIT_HI) + "|0|cm";
+    const std::string j = "{\"version\":3,\"size_min\":" + std::to_string(CC_MIN_SIZE) + ",\"size_max\":" + std::to_string(CC_MAX_SIZE) +
+                          ",\"pairs\":" + quote(pairs) + ",\"kinds\":" + quote(kinds) + ",\"face\":" + quote(face) + ",\"jiggle\":" + quote(jig) +
+                          ",\"fit\":" + quote(fit) + "}";
     g_host.emit_event("vibe_together:body_catalog", j);
 }
 
@@ -431,6 +447,45 @@ void story_body(const std::string& text)
     for (const auto& [id, v] : e.ctl)
         g_cc_over[id] = v;
     g_wear = e.wear;
+    // The story character's further choices, as their character file has them (cc_load_from): face shape, bounce,
+    // the fit of clothes, warmth, wet look, freckles and moles, any colour for hair and beard. Not in the text: their own.
+    for (int c = 0; c < FS_N; ++c)
+        g_fs_v[c] = 0;
+    for (int c = 0; c < JG_N; ++c)
+        g_jg_v[c] = JG_CTLS[c].def;
+    for (float& x : g_cf_v)
+        x = 0;
+    g_cc_warmth = 0, g_cc_wet = 0, g_cc_marks = 0;
+    g_cc_hair = HcSpec{};
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos)
+            end = text.size();
+        const std::string line = text.substr(at, end - at);
+        at = end + 1;
+        char key[40] = {};
+        float v = 0;
+        int n = 0;
+        if (sscanf(line.c_str(), "face %39s %f", key, &v) == 2) {
+            if (const int c = fs_find(key); c >= 0 && std::isfinite(v))
+                g_fs_v[c] = std::clamp(v, FS_CTLS[c].lo, FS_CTLS[c].hi);
+        } else if (sscanf(line.c_str(), "jiggle %39s %f", key, &v) == 2) {
+            if (const int c = jg_find(key); c >= 0 && std::isfinite(v))
+                g_jg_v[c] = std::clamp(v, JG_CTLS[c].lo, JG_CTLS[c].hi);
+        } else if (sscanf(line.c_str(), "fit %39s %f", key, &v) == 2) {
+            for (int c = 0; c < CF_N; ++c)
+                if (std::isfinite(v) && !strcmp(key, CF_CTLS[c].key))
+                    g_cf_v[c] = std::clamp(v, CF_CTLS[c].lo, FIT_HI);
+        } else if (sscanf(line.c_str(), "warmth %d", &n) == 1)
+            g_cc_warmth = std::clamp(n, -100, 100);
+        else if (sscanf(line.c_str(), "wet %d", &n) == 1)
+            g_cc_wet = std::clamp(n, 0, 100);
+        else if (sscanf(line.c_str(), "marks %d", &n) == 1)
+            g_cc_marks = n & 7;
+        else if (!strncmp(line.c_str(), "haircol ", 8))
+            hc_read_line(line.c_str());
+    }
+    g_fs_dirty = g_jg_dirty = g_cf_dirty = true;
     g_cc_retry_all = true;  // every slider asked again, as when another character is played
     wd_changed("VIbe Together");
     g_wd_keep_kick = g_now;  // the wardrobe keeper at once and four times a second, as when F5 closes with a new set
