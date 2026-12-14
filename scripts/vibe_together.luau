@@ -1525,9 +1525,10 @@ local function players_header()
     return string.format("Players %d / %d", #(state.players or {}), state.max or 0)
 end
 
--- Under the preset, the edits in two tabs: Clothing and Body.
-local EDIT_TABS = { "Clothing", "Body" }
-local edit_tab = math.clamp(tonumber(vise.storage.get("oc_edit_tab")) or 1, 1, #EDIT_TABS)
+-- Under the preset, the edits in two tabs: Body (first, and shown at first)
+-- and Clothing. On the phone they are a strip of tabs in the list.
+local EDIT_TABS = { "Body", "Clothing" }
+local edit_tab = math.clamp(tonumber(vise.storage.get("oc_edit_sub")) or 1, 1, #EDIT_TABS)
 
 local function character_rows(add)
     if #swap.note > 0 then
@@ -1588,18 +1589,19 @@ local function character_rows(add)
     end
     add({
         kind = "choice",
+        subtabs = true, -- a strip of tabs on the phone; a choice row beside it
         label = "Edit",
         choices = EDIT_TABS,
         value = edit_tab,
         on_change = function(v)
             edit_tab = v
-            vise.storage.set("oc_edit_tab", v)
+            vise.storage.set("oc_edit_sub", v)
         end,
     })
     if edit_tab == 1 then
-        wardrobe_rows(add, body)
-    else
         body_rows(add, body)
+    else
+        wardrobe_rows(add, body)
     end
     add({ kind = "info", label = "Your story character waits where you left them" })
 end
@@ -1828,8 +1830,12 @@ end
 local function screen_of()
     local list = {}
     for _, row in ipairs(rows) do
-        local entry = { kind = row.kind, label = row.label }
-        if row.kind == "choice" and type(row.choices) == "table" then
+        local entry: any = { kind = row.kind, label = row.label }
+        if row.subtabs == true and type(row.choices) == "table" then
+            entry.kind = "subtabs"
+            entry.choices = row.choices
+            entry.value = math.max(0, (tonumber(row.value) or 1) - 1)
+        elseif row.kind == "choice" and type(row.choices) == "table" then
             entry.detail = row.choices[row.value]
         elseif type(row.detail) == "string" and #row.detail > 0 then
             entry.detail = row.detail
@@ -1867,7 +1873,7 @@ local function show_screen()
     -- Said again only when it changed (the plugin draws it each time).
     local key = string.format("%d|%d|%d|%s", tab, sel, #rows, tostring(screen.banner))
     for _, r in ipairs(screen.rows) do
-        key ..= "|" .. r.label .. "|" .. tostring(r.detail) .. "|" .. tostring(r.on)
+        key ..= "|" .. r.label .. "|" .. tostring(r.detail) .. "|" .. tostring(r.on) .. "|" .. tostring(r.value)
     end
     if key ~= last_screen then
         last_screen = key
