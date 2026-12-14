@@ -37,6 +37,17 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Script syntax
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The script compiled with Luau's own compiler: a syntax error stops the build here, not in the game.
+          gh release download --repo luau-lang/luau --pattern luau-windows.zip --dir luau-bin
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Expand-Archive luau-bin/luau-windows.zip -DestinationPath luau-bin
+          ./luau-bin/luau-compile.exe --binary scripts/vibe_together.luau > $null
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Test
         run: cargo test --locked
       - name: Build
