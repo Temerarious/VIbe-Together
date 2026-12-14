@@ -30,7 +30,7 @@ env:
   MODMEE_REPO: https://github.com/Modmee/modmee-character-editor.git
   MODMEE_COMMIT: adf2ce2b02f45a3603e844e7bc25e98005114464
   VISE_REPO: https://github.com/letilav0/VISE.git
-  VISE_COMMIT: 2e336b733061605a564c976a97ceb7771560de32
+  VISE_COMMIT: 64e08a19a3322dfa526a4c59d3ff502d7c775131 # v0.5.0: the VISE the VIbe launcher installs
 
 jobs:
   release:
