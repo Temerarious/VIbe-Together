@@ -383,6 +383,9 @@ struct Story {
     std::string look, body;   // asked for by the phone
     uint32_t who = 0;         // the character the applied state is for
     std::string look_on, body_on;
+    std::string wear_on;      // the wardrobe lines of the body put on (the set is put on again only when they change)
+    uint32_t load_seen = 0;   // g_load_over_gen when put on
+    double check_at = 0;      // when the look was last looked at
     bool asked = false;       // a message came
 };
 Story g_story;
@@ -487,8 +490,24 @@ void story_body(const std::string& text)
     }
     g_fs_dirty = g_jg_dirty = g_cf_dirty = true;
     g_cc_retry_all = true;  // every slider asked again, as when another character is played
-    wd_changed("VIbe Together");
-    g_wd_keep_kick = g_now;  // the wardrobe keeper at once and four times a second, as when F5 closes with a new set
+    // The set is put on again only when the wardrobe lines changed: a slider, a colour or the skin is not a reason to
+    // dress the character anew (each dressing asks the game for the whole outfit, and a real change of clothes
+    // waited behind them).
+    std::string wear;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos)
+            end = text.size();
+        const std::string line = text.substr(at, end - at);
+        at = end + 1;
+        if (!line.compare(0, 6, "piece ") || !line.compare(0, 5, "none ") || !line.compare(0, 4, "ink ") || !line.compare(0, 7, "tattoo "))
+            wear += line + "\n";
+    }
+    if (wear != g_story.wear_on) {
+        g_story.wear_on = wear;
+        wd_changed("VIbe Together");
+        g_wd_keep_kick = g_now;  // the wardrobe keeper at once and four times a second, as when F5 closes with a new set
+    }
     cc_save();
     logf("vibe together: the story character's body - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds", g_cc_size, g_cc_skin, g_cc_over.size(),
          g_wear.kinds.size());
@@ -522,6 +541,23 @@ void story_tick()
     }
     if (ol_busy() || g_bc_want.load() != -1)
         return;  // a look still on its way
+    // A loading or black screen (sleep, a cutscene, a save) can take the look and the choices off: all put on again
+    // once it is over. And the look itself is looked at every 2 s: gone (the game or another mod put their own back),
+    // it is asked for again.
+    if (g_story.load_seen != g_load_over_gen) {
+        if (g_story.load_seen)
+            logf("vibe together: a loading or black screen is over - the look and the choices go on again");
+        g_story.load_seen = g_load_over_gen;
+        g_story.look_on.clear(), g_story.body_on.clear(), g_story.wear_on.clear();
+    } else if (!g_story.look_on.empty() && g_now - g_story.check_at > 2.0) {
+        g_story.check_at = g_now;
+        const uint64_t m = vise::game::model_hash64(g_story.look_on.c_str());
+        const bool on = cc_other() ? (g_ol.st != OlState::Off && g_ol.model == m) : (g_cfg.enabled && g_cfg.src_model == m);
+        if (!on) {
+            logf("vibe together: the look of %s is not on the story character any more - asked for again", g_story.look_on.c_str());
+            g_story.look_on.clear(), g_story.body_on.clear(), g_story.wear_on.clear();
+        }
+    }
     g_story.who = g_cc_who;
     if (const auto backup = story_backup(g_cc_who); !std::filesystem::exists(backup, ec)) {
         const auto file = cc_char_file();
