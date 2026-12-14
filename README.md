@@ -34,9 +34,13 @@ The app has two tabs:
   you put the phone away, the app stays on the screen (B on the tabs closes
   it); **F7** opens it on the screen without the phone. Turn yourself with **Q / E** or
   the right stick. Under the preset, two tabs:
-  - **Body**: height, body fat, muscle, body sliders, skin tone and tattoos,
-    a line each, and **Hair**: hairstyle (length comes from the style), hair
-    colour, facial hair, its colour and eyebrows.
+  - **Body**: height, body fat, muscle, body sliders (breasts for a Woman),
+    skin tone, skin warmth, wet look, freckles and moles, **Face shape** (head,
+    jaw, chin, cheeks, nose, lips, eyes, ears, teeth, neck), **Bounce** and
+    **Clothes fit**, tattoos, and **Hair**: hairstyle (length comes from the
+    style), hair colour, facial hair, its colour, eyebrows, and **any colour**
+    for the hair and for beard and brows (hue, strength, brightness, tips of
+    their own, streaks).
   - **Clothing**: a line for each kind of the body editor's catalog (clothes,
     hats, glasses, jewellery, makeup ...) with what is worn in it, and a
     colour line under it, and **None** (nothing of that kind: a jacket off,
