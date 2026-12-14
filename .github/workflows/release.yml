@@ -30,7 +30,7 @@ env:
   MODMEE_REPO: https://github.com/Modmee/modmee-character-editor.git
   MODMEE_COMMIT: adf2ce2b02f45a3603e844e7bc25e98005114464
   VISE_REPO: https://github.com/letilav0/VISE.git
-  VISE_COMMIT: 64e08a19a3322dfa526a4c59d3ff502d7c775131 # v0.5.0: the VISE the VIbe launcher installs
+  VISE_COMMIT: 81f76bf3e4a48b5b092cae2b6a53da9c9bdb5ca2 # v0.5.2: the VISE the VIbe launcher installs
 
 jobs:
   release:
@@ -62,6 +62,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           git clone --quiet --filter=blob:none $env:VISE_REPO vise-src
           git -C vise-src checkout --quiet $env:VISE_COMMIT
+      - name: Script check (VISE's validator)
+        run: python vise-src/scripts/validate-luau-scripts.py --check scripts/vibe_together.luau
       - name: Body editor build
         run: |
           cmake -S body-src/source -B body-build -A x64 -DVISE_SDK="${{ github.workspace }}/vise-src/sdk/include"

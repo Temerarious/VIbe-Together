@@ -2029,100 +2029,115 @@ local function preview_clear()
     preview.away_for = 0.0
 end
 
--- First person while the Character tab is open (follow camera view mode 4);
--- back to third person (1) when it closes, if it was not first person before.
--- First person is told by the camera being at the player's head: the game's
--- IS_FIRST_PERSON_CAMERA_ACTIVE says no in first person in this build.
-local fp = { started = false, was = false, forced = false, wait = 0.0, tries = 0, said = false }
+-- The dressing camera: while the Character tab is open and the player is on
+-- foot, the app shows the look through a camera of its own (as a character
+-- creator does), just in front of the player and aimed at the look, head to
+-- toe. The player's own camera setting is never touched: closing the tab,
+-- getting into a vehicle or the script stopping hands the view straight back
+-- to the game's camera. The player holds still meanwhile.
+local DRESS_CAM = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
+local ROT_ORDER_ZYX = 2
+local dress_cam = { handle = nil :: number?, frozen = nil :: any, failed = 0.0, said = false }
 
-local function first_person_now(): boolean
+local function dress_cam_off()
+    if dress_cam.handle ~= nil then
+        local cam = dress_cam.handle :: number
+        dress_cam.handle = nil
+        pcall(vise.native.call, "CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, true, 250, true, false, 0)
+        local ok, exists = pcall(vise.native.call, "CAMERA::DOES_CAM_EXIST", "i32->b", cam)
+        if ok and exists then
+            pcall(vise.native.call, "CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, false)
+            pcall(vise.native.call, "CAMERA::DESTROY_CAM", "i32,b->", cam, false)
+        end
+        log("the dressing camera is off; the game's camera is back")
+    end
+    if dress_cam.frozen ~= nil then
+        pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", dress_cam.frozen, false)
+        dress_cam.frozen = nil
+    end
+end
+
+vise.on_unload(function()
+    dress_cam_off()
+end)
+
+-- The player's position and heading (radians), on foot; nil otherwise.
+local function player_on_foot(): (number?, number?, number?, number?)
     local me = player_ped()
     if me == nil then
-        return false
+        return nil, nil, nil, nil
+    end
+    local ok_v, in_car = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", me, false)
+    if not ok_v or in_car == true then
+        return nil, nil, nil, nil
     end
     local ok_p, px, py, pz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-    local ok_c, cx, cy, cz = ncall("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
-    if not (ok_p and ok_c) or type(px) ~= "number" or type(cx) ~= "number" then
-        return false
+    local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
+    if not (ok_p and ok_h) or type(px) ~= "number" or type(py) ~= "number" or type(pz) ~= "number" or type(h) ~= "number" then
+        return nil, nil, nil, nil
     end
-    -- The head is about 0.65 m above the ped's position.
-    local dx, dy, dz = cx - px, cy - py, cz - (pz + 0.65)
-    return dx * dx + dy * dy + dz * dz < 0.45 * 0.45
+    return px, py, pz, if HEADING_IN_RADIANS then h else math.rad(h)
 end
 
-local function first_person_tick(dt: number)
-    local now = first_person_now()
-    if not fp.started then
-        fp.started = true
-        fp.was = now
-    end
-    if now then
-        if fp.forced and not fp.said then
-            fp.said = true
-            log("the view is first person while you choose")
-        end
-        return
-    end
-    fp.wait -= dt
-    if fp.wait > 0.0 then
-        return
-    end
-    fp.wait = 1.0
-    fp.tries += 1
-    local ok, err = ncall("CAMERA::SET_FOLLOW_PED_CAM_VIEW_MODE", "i32->", 4)
-    if ok then
-        fp.forced = true
-    elseif fp.tries == 1 then
-        log("first person: " .. tostring(err))
-    end
-    if fp.tries == 4 and not fp.said then
-        fp.said = true
-        log("the game keeps its own view for now (the phone may hold it); asking again each second")
-    end
-end
-
-local function first_person_end()
-    if fp.forced and not fp.was then
-        ncall("CAMERA::SET_FOLLOW_PED_CAM_VIEW_MODE", "i32->", 1)
-        log("the view is back to third person")
-    end
-    fp.started = false
-    fp.was = false
-    fp.forced = false
-    fp.wait = 0.0
-    fp.tries = 0
-    fp.said = false
-end
-
--- The spot PREVIEW_DIST in front of the camera on screen, at the player's
--- height, and a heading facing the camera. The player's own heading if the
--- camera cannot be read.
+-- The spot PREVIEW_DIST in front of the player, and a heading facing them.
 local function spot_ahead(): (number?, number?, number?, number?)
-    local me = player_ped()
-    if me == nil then
+    local px, py, pz, a = player_on_foot()
+    if px == nil then
         return nil, nil, nil, nil
     end
-    local ok_p, px, py, pz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-    if not ok_p or type(px) ~= "number" or type(py) ~= "number" or type(pz) ~= "number" then
-        return nil, nil, nil, nil
-    end
-    local ok_c, cx, cy = ncall("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
-    local ok_r, _, _, yaw = ncall("CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", 2)
-    local a: number
-    if ok_c and ok_r and type(cx) == "number" and type(cy) == "number" and type(yaw) == "number" then
-        a = if HEADING_IN_RADIANS then yaw else math.rad(yaw)
-    else
-        local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
-        if not ok_h or type(h) ~= "number" then
-            return nil, nil, nil, nil
-        end
-        cx, cy = px, py
-        a = if HEADING_IN_RADIANS then h else math.rad(h)
-    end
-    -- Forward for heading a is (-sin a, cos a); facing back toward the camera is a + pi.
-    local x, y = cx - math.sin(a) * PREVIEW_DIST, cy + math.cos(a) * PREVIEW_DIST
-    local facing = a + math.pi
+    local ang = a :: number
+    -- Forward for heading a is (-sin a, cos a); facing back toward the player is a + pi.
+    local x, y = (px :: number) - math.sin(ang) * PREVIEW_DIST, (py :: number) + math.cos(ang) * PREVIEW_DIST
+    local facing = ang + math.pi
     return x, y, pz, if HEADING_IN_RADIANS then facing else math.deg(facing)
+end
+
+-- Keeps the dressing camera on the look (made when first needed).
+local function dress_cam_tick(dt: number, look: string)
+    local px, py, pz = player_on_foot()
+    local ok_l, lx, ly, lz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", look, true)
+    if px == nil or not ok_l or type(lx) ~= "number" or type(ly) ~= "number" or type(lz) ~= "number" then
+        dress_cam_off()
+        return
+    end
+    -- From 0.3 m in front of the player's eyes toward the look, aimed at its middle.
+    local dx, dy = lx - (px :: number), ly - (py :: number)
+    local flat = math.sqrt(dx * dx + dy * dy)
+    if flat < 0.5 then
+        return
+    end
+    local cx, cy, cz = (px :: number) + dx / flat * 0.3, (py :: number) + dy / flat * 0.3, (pz :: number) + 0.55
+    local tz = lz + 0.1
+    local yaw = math.atan2(-(lx - cx), ly - cy)
+    local pitch = math.atan2(tz - cz, flat - 0.3)
+    if dress_cam.handle == nil then
+        if dress_cam.failed > 0.0 then
+            dress_cam.failed -= dt
+            return
+        end
+        local ok, cam = pcall(vise.native.call, "CAMERA::CREATE_CAMERA_WITH_PARAMS", "u32,v3,v3,f32,b,i32->i32", DRESS_CAM, cx, cy, cz, pitch, 0.0, yaw, 55.0, true, ROT_ORDER_ZYX)
+        if not ok or type(cam) ~= "number" or cam == 0 then
+            dress_cam.failed = 5.0
+            if not dress_cam.said then
+                dress_cam.said = true
+                log("could not make the dressing camera: " .. tostring(cam))
+            end
+            return
+        end
+        dress_cam.handle = cam
+        pcall(vise.native.call, "CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, true)
+        pcall(vise.native.call, "CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, true, 250, true, false, 0)
+        local me = player_ped()
+        if me ~= nil then
+            pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", me, true)
+            dress_cam.frozen = me
+        end
+        log("the dressing camera is on")
+        return
+    end
+    local cam = dress_cam.handle :: number
+    pcall(vise.native.call, "CAMERA::SET_CAM_COORD", "i32,v3,b->", cam, cx, cy, cz, false)
+    pcall(vise.native.call, "CAMERA::SET_CAM_ROT", "i32,v3,i32,b->", cam, pitch, 0.0, yaw, ROT_ORDER_ZYX, false)
 end
 
 local function update_preview(dt: number)
@@ -2130,10 +2145,9 @@ local function update_preview(dt: number)
     local want = (open or app.visible) and tab == 2 and char_on and vise.native.available()
     if not want then
         preview_clear()
-        first_person_end()
+        dress_cam_off()
         return
     end
-    first_person_tick(dt)
     local ped = preview.ped
     if ped ~= nil and exists(ped) then
         local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
@@ -2141,6 +2155,7 @@ local function update_preview(dt: number)
             local turn = if HEADING_IN_RADIANS then dt * 0.8 else dt * 0.8 * RAD
             ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
         end
+        dress_cam_tick(dt, ped)
         local x, y, z, facing = spot_ahead()
         local ok_l, lx, ly = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
         if x ~= nil and ok_l and type(lx) == "number" and type(ly) == "number" then
@@ -2157,6 +2172,7 @@ local function update_preview(dt: number)
         end
     elseif ped ~= nil then
         log("the look " .. tostring(preview.model) .. " was removed by the game; showing it again")
+        dress_cam_off()
         preview_clear()
     end
     if preview.failed ~= nil then
