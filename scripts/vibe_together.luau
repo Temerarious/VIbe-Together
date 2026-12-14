@@ -1640,9 +1640,8 @@ local tab = 1
 local page = "home" -- the Lobby tab's page: home, join, create or lobby
 local app -- the app beside the phone
 -- While the camera faces you (the Character tab on the phone), the phone in
--- your hand faces away from it: its rows and selection are copied to the
--- overlay to read, the phone keeping the controls.
-local mirror -- a PhoneApp, drawn only
+-- your hand faces away from it: its screen is drawn large on the right of the
+-- screen (draw_phone_panel), the phone keeping the controls.
 local mirror_on = false
 local open = false -- the app on the phone is open
 local on_phone: boolean? = nil -- VIbe can draw on the phone (nil: not heard yet)
@@ -1945,13 +1944,6 @@ app = PhoneApp.create_app({
             app:set_rows(rows_now(true))
         else
             app.visible = false
-mirror = PhoneApp.create_app({
-    id = "vibe_together_mirror",
-    title = "VIbe Together",
-    subtitle = "Use the phone's controls",
-    rows = {},
-})
-mirror.visible = false
             browsing = false
         end
     end,
@@ -2029,10 +2021,6 @@ local function show_screen()
     end
     if sel > #rows or (sel > 0 and not selectable(rows[sel])) then
         sel = next_row(math.min(sel, #rows + 1), -1) or next_row(0, 1) or 0
-    end
-    if mirror_on and mirror ~= nil then
-        mirror:set_rows(rows_now(true))
-        mirror.selected = sel + 1 -- the overlay's first row is the tabs (the phone's 0)
     end
     local screen = screen_of()
     -- Said again only when it changed (the plugin draws it each time).
@@ -2379,7 +2367,7 @@ end
 -- the character's own choices and look come back. Sent on every change, and
 -- every 5 s in case the editor started again.
 local STORY = "vibe_together:story"
-local story_sent = { key = nil :: string?, every = 0.0 }
+local story_sent = { key = nil :: string?, look = nil :: string?, every = 0.0 }
 local function update_story(dt: number)
     story_sent.every -= dt
     local text = if char_on then body_text(body_index(char_model), char_model) else ""
@@ -2387,7 +2375,9 @@ local function update_story(dt: number)
     if key == story_sent.key and story_sent.every > 0.0 then
         return
     end
-    if key ~= story_sent.key then
+    local look = tostring(char_on) .. "|" .. char_model
+    if look ~= story_sent.look then
+        story_sent.look = look
         log(if char_on then "your story character takes the look of " .. char_model else "your story character's own look")
     end
     story_sent.key = key
@@ -2585,11 +2575,190 @@ vise.on_tick(function(dt: number)
     end
 end)
 
+-- The phone on the screen --------------------------------------------------
+-- The phone's screen drawn large on the right of the screen, in a phone, as
+-- the plugin draws it on the phone (plugin/src/screen.rs: the same layout,
+-- colours and font, in its 512 x 1024 units), while the camera faces you.
+local PANEL_FONT = "vibe_together/Inter.ttf"
+local P_BG_TOP = { 0x10, 0x13, 0x1A }
+local P_BG_BOTTOM = { 0x1B, 0x1F, 0x2C }
+local P_TEXT = { 0xF4, 0xF5, 0xF8 }
+local P_MUTED = { 0x9A, 0xA1, 0xB2 }
+local P_ACCENT = { 0x8E, 0x6B, 0xFF }
+local P_ROW = { 0x24, 0x29, 0x37 }
+local P_LINE = { 0x33, 0x39, 0x4A }
+local P_STRIP = { 0x14, 0x16, 0x20 }
+local P_W, P_H = 512, 1024
+local P_MARGIN, P_HEADER_Y, P_TABS_Y, P_TABS_H, P_ROWS_Y, P_ROW_H, P_FOOTER_Y = 28, 92, 128, 52, 204, 70, 968
+local panel = { x = 0.0, y = 0.0, s = 1.0, scroll = 0 }
+
+local function prect(x: number, y: number, w: number, h: number, c: { number }, a: number?, round: number?)
+    vise.ui.draw_rect(panel.x + x * panel.s, panel.y + y * panel.s, w * panel.s, h * panel.s, c[1] / 255, c[2] / 255, c[3] / 255, a or 1.0, (round or 0) * panel.s)
+end
+
+local function pfont(size: number): number?
+    return vise.ui.load_font(PANEL_FONT, math.clamp(math.floor(size * panel.s + 0.5), 6, 128))
+end
+
+-- Width in screen units (512 across).
+local function pmeasure(t: string, size: number): number
+    local f = pfont(size)
+    local w = vise.ui.measure_text(t, f)
+    return w / panel.s
+end
+
+-- Text with its baseline at y (as the plugin's painter), cut at max_w.
+local function ptext(x: number, y: number, size: number, c: { number }, t: string, max_w: number?, bold: boolean?)
+    local f = pfont(size)
+    local sx, sy = panel.x + x * panel.s, panel.y + (y - size * 0.80) * panel.s
+    local clip = max_w ~= nil and pmeasure(t, size) > (max_w :: number)
+    if clip then
+        vise.ui.push_clip_rect(sx, sy - 2, (max_w :: number) * panel.s, size * 1.5 * panel.s)
+    end
+    vise.ui.draw_text(sx, sy, t, c[1] / 255, c[2] / 255, c[3] / 255, 1.0, f)
+    if bold then
+        vise.ui.draw_text(sx + 0.7, sy, t, c[1] / 255, c[2] / 255, c[3] / 255, 1.0, f)
+    end
+    if clip then
+        vise.ui.pop_clip_rect()
+    end
+end
+
+local function draw_phone_panel()
+    local vw, vh = vise.ui.viewport_size()
+    if vw <= 0 or vh <= 0 then
+        return
+    end
+    local screen = screen_of()
+    panel.s = (vh * 0.80) / P_H
+    local s = panel.s
+    local sw, sh = P_W * s, P_H * s
+    panel.x = vw - sw - vw * 0.05
+    panel.y = (vh - sh) / 2
+    -- The phone: a light body around the screen, an earpiece above it.
+    local bx, by = 18, 46
+    vise.ui.draw_rect(panel.x - bx * s, panel.y - by * s, sw + 2 * bx * s, sh + 2 * by * s, 0.80, 0.81, 0.84, 0.98, 58 * s)
+    vise.ui.draw_rect_outline(panel.x - bx * s, panel.y - by * s, sw + 2 * bx * s, sh + 2 * by * s, 0.55, 0.56, 0.60, 1.0, 58 * s, 2.0)
+    vise.ui.draw_rect(panel.x + sw / 2 - 46 * s, panel.y - 28 * s, 92 * s, 9 * s, 0.30, 0.31, 0.34, 1.0, 4.5 * s)
+    -- The screen: the painter's gradient, in bands.
+    prect(0, 0, P_W, P_H, P_BG_BOTTOM, 1.0, 34)
+    local bands = 8
+    for i = 0, bands - 1 do
+        local t = i / (bands - 1)
+        local c = {}
+        for k = 1, 3 do
+            c[k] = P_BG_TOP[k] + (P_BG_BOTTOM[k] - P_BG_TOP[k]) * t
+        end
+        local top = i * P_H / bands
+        prect(0, top, P_W, P_H / bands + 1, c, 1.0, if i == 0 then 34 else 0)
+    end
+    prect(0, P_H - 40, P_W, 40, P_BG_BOTTOM, 1.0, 34)
+    local w = P_W - 2 * P_MARGIN
+    ptext(P_MARGIN, P_HEADER_Y, 34, P_TEXT, screen.title, w, true)
+    -- The tabs.
+    local on_tabs = screen.selected == nil
+    prect(P_MARGIN, P_TABS_Y, w, P_TABS_H, P_ROW, 1.0, P_TABS_H / 2)
+    local n = #screen.tabs
+    local each = w / math.max(1, n)
+    for i, name in ipairs(screen.tabs) do
+        local x = P_MARGIN + each * (i - 1)
+        local chosen = (i - 1) == screen.tab
+        if chosen then
+            prect(x + 4, P_TABS_Y + 4, each - 8, P_TABS_H - 8, P_ACCENT, if on_tabs then 1.0 else 0.6, (P_TABS_H - 8) / 2)
+        end
+        local tw = pmeasure(name, 21)
+        ptext(x + (each - tw) / 2, P_TABS_Y + 34, 21, if chosen then P_TEXT else P_MUTED, name, each, chosen)
+    end
+    -- The banner (the preset's name).
+    local top = P_ROWS_Y
+    if screen.banner ~= nil and #screen.banner > 0 then
+        prect(P_MARGIN, top, w, 96, P_ROW, 1.0, 18)
+        ptext(P_MARGIN + 20, top + 38, 18, P_MUTED, "Preset", 400)
+        ptext(P_MARGIN + 20, top + 74, 28, P_TEXT, screen.banner, w - 40, true)
+        top += 116
+    end
+    -- The rows, scrolled as on the phone.
+    local list = screen.rows
+    local fit = math.max(1, math.floor((P_FOOTER_Y - 40 - top) / P_ROW_H))
+    local chosen_i = (screen.selected or 0) + 1
+    if screen.selected == nil then
+        panel.scroll = 0
+    elseif chosen_i - 1 < panel.scroll then
+        panel.scroll = chosen_i - 1
+    elseif chosen_i - 1 >= panel.scroll + fit then
+        panel.scroll = chosen_i - fit
+    end
+    panel.scroll = math.max(0, math.min(panel.scroll, #list - fit))
+    for shown = 0, fit - 1 do
+        local i = panel.scroll + shown + 1
+        local row = list[i]
+        if row == nil then
+            break
+        end
+        local y = top + shown * P_ROW_H
+        local is_chosen = screen.selected ~= nil and i == chosen_i
+        if row.kind == "header" then
+            ptext(P_MARGIN + 4, y + 46, 17, P_ACCENT, string.upper(row.label), w, true)
+            prect(P_MARGIN + 4, y + 58, w - 8, 1, P_LINE)
+        elseif row.kind == "subtabs" then
+            local y0, h = y + 7, P_ROW_H - 14
+            prect(P_MARGIN, y0, w, h, if is_chosen then P_TEXT else P_ACCENT, 1.0, h / 2)
+            prect(P_MARGIN + 3, y0 + 3, w - 6, h - 6, P_STRIP, 1.0, (h - 6) / 2)
+            local tabs_n = math.max(1, #row.choices)
+            local each_t = (w - 12) / tabs_n
+            for t, name in ipairs(row.choices) do
+                local x = P_MARGIN + 6 + each_t * (t - 1)
+                local on = (t - 1) == row.value
+                if on then
+                    prect(x + 1, y0 + 7, each_t - 2, h - 14, P_ACCENT, 1.0, (h - 14) / 2)
+                end
+                local tw = math.min(pmeasure(name, 21), each_t - 12)
+                ptext(x + (each_t - tw) / 2, y0 + h / 2 + 8, 21, if on then P_TEXT else P_MUTED, name, each_t - 12, on)
+            end
+        elseif row.kind == "info" then
+            ptext(P_MARGIN + 4, y + 42, 20, P_MUTED, row.label, w - 8)
+        else
+            prect(P_MARGIN, y + 6, w, P_ROW_H - 12, if is_chosen then P_ACCENT else P_ROW, 1.0, 16)
+            local right = 18
+            if row.kind == "toggle" then
+                local tx, ty = P_MARGIN + w - 74, y + 21
+                prect(tx, ty, 56, 28, if row.on then (if is_chosen then P_TEXT else P_ACCENT) else P_LINE, 1.0, 14)
+                prect(if row.on then tx + 30 else tx + 2, ty + 2, 24, 24, if row.on and is_chosen then P_ACCENT else P_TEXT, 1.0, 12)
+                right = 86
+            elseif row.kind == "choice" then
+                local value = row.detail or ""
+                local vwid = math.min(pmeasure(value, 20), 200)
+                local x = P_MARGIN + w - 22 - vwid
+                ptext(x - 20, y + 43, 22, P_TEXT, "‹", 16)
+                ptext(x, y + 43, 20, P_TEXT, value, 200)
+                ptext(P_MARGIN + w - 18, y + 43, 22, P_TEXT, "›", 16)
+                right = vwid + 52
+            elseif row.detail ~= nil then
+                local dw = math.min(pmeasure(row.detail, 18), 180)
+                ptext(P_MARGIN + w - 18 - dw, y + 43, 18, if is_chosen then P_TEXT else P_MUTED, row.detail, 180)
+                right = dw + 28
+            end
+            ptext(P_MARGIN + 18, y + 43, 21, P_TEXT, row.label, w - 18 - right, is_chosen)
+        end
+    end
+    -- Where the list is, when it does not all fit.
+    if #list > fit then
+        local track = fit * P_ROW_H
+        local bar = math.max(24, track * fit / #list)
+        local at = (track - bar) * panel.scroll / (#list - fit)
+        prect(P_W - 12, top + at, 4, bar, P_LINE, 1.0, 2)
+    end
+    if screen.footer ~= nil then
+        local fw = pmeasure(screen.footer, 18)
+        ptext((P_W - fw) / 2, P_FOOTER_Y, 18, P_MUTED, screen.footer)
+    end
+end
+
 vise.ui.on_hud(function()
     if app.visible then
         app:draw()
     elseif mirror_on and open then
-        mirror:draw()
+        draw_phone_panel()
     end
 end)
 
