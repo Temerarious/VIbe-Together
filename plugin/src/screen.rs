@@ -10,6 +10,11 @@ use serde::Deserialize;
 pub const WIDTH: usize = 512;
 pub const HEIGHT: usize = 1024;
 
+/// A row the player can move to (the others are headings and notes).
+fn choosable(kind: &str) -> bool {
+    matches!(kind, "action" | "toggle" | "choice")
+}
+
 /// What the script puts on the screen.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Screen {
@@ -222,6 +227,11 @@ impl Painter {
             self.scroll = chosen;
         } else if chosen >= self.scroll + fit {
             self.scroll = chosen + 1 - fit;
+        }
+        // Rows that cannot be chosen after the last one that can (notes at the
+        // end of a list) come into view with it, as far as it stays in view.
+        if screen.selected.is_some() && !screen.rows[chosen + 1..].iter().any(|r| choosable(&r.kind)) {
+            self.scroll = self.scroll.max((screen.rows.len().saturating_sub(fit)).min(chosen));
         }
         self.scroll = self.scroll.min(screen.rows.len().saturating_sub(fit));
         let w = WIDTH as i32 - 2 * MARGIN;
@@ -439,6 +449,23 @@ mod tests {
         s.selected = Some(29);
         p.paint(&s);
         assert!(p.scroll > 0);
+        s.selected = Some(0);
+        p.paint(&s);
+        assert_eq!(p.scroll, 0);
+    }
+
+    #[test]
+    fn notes_after_the_last_choosable_row_scroll_into_view() {
+        let mut s = screen();
+        s.rows = (0..30)
+            .map(|i| Row { kind: if i < 10 { "action" } else { "info" }.into(), label: format!("Row {i}"), ..Row::default() })
+            .collect();
+        let mut p = Painter::new();
+        s.selected = Some(9);
+        p.paint(&s);
+        let fit = s.rows.len() - p.scroll;
+        assert!(p.scroll <= 9, "the chosen row stays in view");
+        assert!(p.scroll + fit >= 30 || p.scroll == 9, "the notes come as far into view as they can");
         s.selected = Some(0);
         p.paint(&s);
         assert_eq!(p.scroll, 0);

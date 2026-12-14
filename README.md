@@ -23,8 +23,9 @@ The app has two tabs:
 - **Lobby**: create, join and run a lobby (below).
 - **Character**: the character you play in lobbies, kept apart from your
   story character (who waits, hidden, where you left them). Choose body,
-  age and look; the look stands in front of you while you choose, and (with
-  VIbe 1.0.4 on) shows enlarged, turning, in a window on the phone.
+  age and look; the look stands where the view shows it whole while you
+  choose, and (with VIbe 1.0.4 on) shows enlarged, turning, in a window on
+  the phone.
   - **Wardrobe**: every piece of the body editor's catalog (clothes, hats,
     glasses, jewellery, hair, beards, makeup ...) on any look: choose the
     kind, then its style and colour.

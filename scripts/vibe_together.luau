@@ -656,14 +656,23 @@ local function wardrobe_lines(b: number, lines: { string })
     end
 end
 
+-- The editor sends each list as one string (a script gets an event only with
+-- at most 512 values in it): its entries, cut at `sep`.
+local function entries_of(text: any, sep: string): { string }
+    if type(text) ~= "string" or #text == 0 then
+        return {}
+    end
+    return string.split(text, sep)
+end
+
+-- "<k>|<name>|<count>|<1: hair and the like>" lines.
 local function wardrobe_catalog(cat: any)
     wardrobe_kinds = {}
-    if type(cat.kinds) ~= "table" then
-        return
-    end
-    for _, kd in ipairs(cat.kinds) do
-        if type(kd) == "table" and kd.k ~= WARDROBE_TATTOOS and (tonumber(kd.n) or 0) > 0 then
-            table.insert(wardrobe_kinds, kd)
+    for _, line in ipairs(entries_of(cat.kinds, "\n")) do
+        local f = string.split(line, "|")
+        local k, n = tonumber(f[1]), tonumber(f[3])
+        if k ~= nil and k ~= WARDROBE_TATTOOS and n ~= nil and n > 0 then
+            table.insert(wardrobe_kinds, { k = k, name = f[2] or tostring(k), n = n, hair = f[4] == "1" })
         end
     end
 end
@@ -678,14 +687,15 @@ vise.events.on("vibe_together:body_kind", function(page)
     end
     local k, from = tonumber(page.kind), tonumber(page.from)
     local d = if k ~= nil then kind_data[k] else nil
-    if d == nil or d.done or from ~= #d.i or type(page.i) ~= "table" then
+    if d == nil or d.done or from ~= #d.i then
         return
     end
-    for n, idx in ipairs(page.i) do
-        local style = tostring((page.s or {})[n] or "")
+    local idxs, styles, colours = entries_of(page.i, ","), entries_of(page.s, "\n"), entries_of(page.v, "\n")
+    for n, idx in ipairs(idxs) do
+        local style = styles[n] or ""
         table.insert(d.i, tonumber(idx) or 0)
         table.insert(d.s, style)
-        table.insert(d.v, tostring((page.v or {})[n] or ""))
+        table.insert(d.v, colours[n] or "")
         if d.of[style] == nil then
             d.of[style] = {}
             table.insert(d.styles, style)
@@ -694,7 +704,7 @@ vise.events.on("vibe_together:body_kind", function(page)
     end
     d.wait = 0.0
     local next_from = tonumber(page.next) or -1
-    if next_from >= 0 and #page.i > 0 then
+    if next_from >= 0 and #idxs > 0 then
         ask_kind(k :: number, next_from)
     else
         d.done = true
@@ -932,9 +942,9 @@ local function body_text(b: number): string
             end
         end
     end
-    if type(s.tattoos) == "table" then
-        for _, t in ipairs(s.tattoos) do
-            table.insert(lines, "tattoo " .. tostring(t))
+    if type(s.inks) == "table" then
+        for _, t in ipairs(s.inks) do
+            table.insert(lines, "ink " .. tostring(t))
         end
     end
     wardrobe_lines(b, lines)
@@ -942,27 +952,8 @@ local function body_text(b: number): string
     return table.concat(lines, "\n")
 end
 
--- The catalog's tattoos by place: places = { name }, of = { [name] = { index } }
-local tat_places: { string } = {}
-local tat_of: { [string]: { number } } = {}
-local function sort_tattoos()
-    tat_places, tat_of = {}, {}
-    if body_cat == nil or type(body_cat.tattoos) ~= "table" then
-        return
-    end
-    for i, name in ipairs(body_cat.tattoos) do
-        local place = string.match(tostring(name), "^(.-) %d+$") or tostring(name)
-        if tat_of[place] == nil then
-            tat_of[place] = {}
-            table.insert(tat_places, place)
-        end
-        table.insert(tat_of[place], i - 1) -- the editor counts from 0
-    end
-    table.sort(tat_places)
-end
-
 local function has_tattoo(b: number, t: number): number?
-    local list = shapes[b].tattoos
+    local list = shapes[b].inks
     if type(list) ~= "table" then
         return nil
     end
@@ -1014,19 +1005,29 @@ local function body_rows(add, b: number)
             end
         end
     end
-    if #tat_places > 0 then
-        tat_place = math.clamp(tat_place, 1, #tat_places)
-        local place = tat_places[tat_place]
-        local list = tat_of[place]
+    -- Tattoos: the editor's catalog by body place (several at once).
+    local td = kind_data[WARDROBE_TATTOOS]
+    if td == nil then
+        td = { i = {}, s = {}, v = {}, styles = {}, of = {}, done = false, wait = 0.0 }
+        kind_data[WARDROBE_TATTOOS] = td
+        ask_kind(WARDROBE_TATTOOS, 0)
+    end
+    if not td.done then
+        add({ kind = "info", label = "Loading tattoos…" })
+    elseif #td.styles > 0 then
+        local d = td :: KindData
+        tat_place = math.clamp(tat_place, 1, #d.styles)
+        local place = d.styles[tat_place]
+        local list = d.of[place]
         tat_pick = math.clamp(tat_pick, 1, #list)
         local names = {}
-        for n = 1, #list do
-            names[n] = tostring(n)
+        for n, pos in ipairs(list) do
+            names[n] = d.v[pos] .. (if has_tattoo(b, d.i[pos]) then " •" else "")
         end
         add({
             kind = "choice",
             label = "Tattoo place",
-            choices = tat_places,
+            choices = d.styles,
             value = tat_place,
             on_change = function(v)
                 tat_place, tat_pick = v, 1
@@ -1041,29 +1042,29 @@ local function body_rows(add, b: number)
                 tat_pick = v
             end,
         })
-        local t = list[tat_pick]
+        local t = d.i[list[tat_pick]]
         local at = has_tattoo(b, t)
         add({
             kind = "action",
             label = if at then "Take off this tattoo" else "Put on this tattoo",
             on_select = function()
-                s.tattoos = if type(s.tattoos) == "table" then s.tattoos else {}
+                s.inks = if type(s.inks) == "table" then s.inks else {}
                 local now = has_tattoo(b, t)
                 if now then
-                    table.remove(s.tattoos, now)
-                elseif #s.tattoos < 64 then
-                    table.insert(s.tattoos, t)
+                    table.remove(s.inks, now)
+                elseif #s.inks < 64 then
+                    table.insert(s.inks, t)
                 end
                 save_shape(b)
             end,
         })
-        local count = if type(s.tattoos) == "table" then #s.tattoos else 0
+        local count = if type(s.inks) == "table" then #s.inks else 0
         if count > 0 then
             add({
                 kind = "action",
                 label = "Take off all " .. tostring(count) .. " tattoos",
                 on_select = function()
-                    s.tattoos = nil
+                    s.inks = nil
                     save_shape(b)
                 end,
             })
@@ -1085,12 +1086,12 @@ vise.events.on("vibe_together:body_catalog", function(cat)
         return
     end
     local fresh = body_cat == nil
+    cat.pairs = entries_of(cat.pairs, "\n")
     body_cat = cat
-    sort_tattoos()
     wardrobe_catalog(cat)
     body_rev += 1 -- the rows show what the editor offers
     if fresh then
-        log("the body editor answered: " .. tostring(#(cat.tattoos or {})) .. " tattoos, " .. tostring(#(cat.pairs or {})) .. " body sliders")
+        log("the body editor answered: " .. tostring(#wardrobe_kinds) .. " wardrobe kinds, " .. tostring(#cat.pairs) .. " body sliders")
     end
 end)
 
@@ -1681,10 +1682,12 @@ end
 
 -- The Character tab's model ----------------------------------------------------
 
--- The look being chosen: it stands in front of the player (where the story
--- character's own copies stood), facing them and turning, and a camera like
--- the phone's frames it, whole, on the left of the picture (the phone is held
--- on the right). The phone's window shows that part of the picture.
+-- The look being chosen: it stands where the camera on screen sees it whole,
+-- on the left of the picture (the phone is held on the right), facing the
+-- camera and turning; the phone's window shows that part of the picture.
+-- The phone's own view decides the camera while the phone is up, so the spot
+-- is found by asking the game where points would show on screen. If the look
+-- leaves the picture (the player turned), it is moved back into it.
 local preview_dir = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 local preview = {
     ped = nil :: string?,
@@ -1693,41 +1696,21 @@ local preview = {
     pending_for = 0.0,
     failed = nil :: string?,
     retry = 0.0,
-    cam = nil :: number?,
-    cam_age = 0.0, -- since the camera took over
+    out_for = 0.0, -- how long it has been out of the picture
     shown = nil :: string?, -- the model last said to be in view (for the log)
+    no_spot = false, -- said once that no spot was found
 }
 -- A look that would not spawn is tried again after this long.
 local PREVIEW_RETRY = 3.0
 -- A spawn that never answers is given up after this long.
 local PREVIEW_GIVE_UP = 10.0
--- The camera: this far from the look, this much to its side, at this height
--- above its middle, with this field of view (degrees).
-local CAM_DISTANCE = 2.9
-local CAM_SIDE = 0.75
-local CAM_RISE = 0.15
-local CAM_FOV = 45.0
-local CAM_HASH = 0x397ED48C -- DEFAULT_ANIMATED_CAMERA (VISE's verified camera type)
--- Turned off for the session when the game put the phone away as the camera
--- took over (the look then stands in the open camera's view, as before).
-local camera_off = false
-
-local function preview_camera_off()
-    local cam = preview.cam
-    if cam == nil then
-        return
-    end
-    preview.cam = nil
-    ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, true, 250, true, false, 0)
-    local ok, there = ncall("CAMERA::DOES_CAM_EXIST", "i32->b", cam)
-    if ok and there == true then
-        ncall("CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, false)
-        ncall("CAMERA::DESTROY_CAM", "i32,b->", cam, false)
-    end
-end
+-- Out of the picture this long: moved back into it.
+local PREVIEW_MOVE_AFTER = 1.0
+-- A ped's position is about this far above its feet, and its head this far above it.
+local FEET_BELOW = 1.0
+local HEAD_ABOVE = 0.95
 
 local function preview_clear()
-    preview_camera_off()
     if preview.model ~= nil or preview.pending then
         preview_dir:cleanup("delete")
     end
@@ -1735,55 +1718,7 @@ local function preview_clear()
     preview.model = nil
     preview.pending = false
     preview.shown = nil
-end
-
--- Puts the camera in front of the look (on the player's side), a little to
--- its side so the look stands left of the middle of the picture.
-local function frame_look(ped: string)
-    if camera_off then
-        return
-    end
-    local ok, x, y, z = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
-    local me = player_ped()
-    if not ok or me == nil then
-        return
-    end
-    local ok_m, mx, my = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-    if not ok_m then
-        return
-    end
-    -- From the look toward the player, flat.
-    local tx, ty = mx - x, my - y
-    local len = math.sqrt(tx * tx + ty * ty)
-    if len < 0.01 then
-        return
-    end
-    tx, ty = tx / len, ty / len
-    -- The camera looks along (-tx, -ty); the right of its view is (-ty, tx).
-    local rx, ry = -ty, tx
-    local aim_x, aim_y, aim_z = x + rx * CAM_SIDE, y + ry * CAM_SIDE, z + CAM_RISE
-    local cx, cy, cz = aim_x + tx * CAM_DISTANCE, aim_y + ty * CAM_DISTANCE, aim_z + 0.1
-    local cam = preview.cam
-    if cam == nil then
-        local ok_c, made = ncall("CAMERA::CREATE_CAMERA", "u32,b->i32", CAM_HASH, true)
-        if not ok_c or type(made) ~= "number" or made == 0 then
-            log("the look's camera could not be made: " .. tostring(made))
-            camera_off = true
-            return
-        end
-        cam = made
-        preview.cam = made
-        preview.cam_age = 0.0
-        ncall("CAMERA::SET_CAM_FOV", "i32,f32->", made, CAM_FOV)
-        ncall("CAMERA::SET_CAM_COORD", "i32,v3,b->", made, cx, cy, cz, true)
-        ncall("CAMERA::POINT_CAM_AT_COORD", "i32,v3->", made, aim_x, aim_y, aim_z)
-        ncall("CAMERA::SET_CAM_ACTIVE", "i32,b->", made, true)
-        ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, true, 400, true, false, 0)
-        log("the look's camera took over")
-        return
-    end
-    ncall("CAMERA::SET_CAM_COORD", "i32,v3,b->", cam, cx, cy, cz, false)
-    ncall("CAMERA::POINT_CAM_AT_COORD", "i32,v3->", cam, aim_x, aim_y, aim_z)
+    preview.out_for = 0.0
 end
 
 -- A world point to 0..1 of the screen, or nil off screen.
@@ -1796,52 +1731,92 @@ local function to_screen(x: number, y: number, z: number): (number?, number?)
     return buffer.readf32(bx, 0), buffer.readf32(by, 0)
 end
 
+-- Where a person standing at (x, y), position height z, shows: true when
+-- feet and head are both in the left part of the picture.
+local function fits_left(x: number, y: number, z: number): boolean
+    local fx, fy = to_screen(x, y, z - FEET_BELOW)
+    local hx, hy = to_screen(x, y, z + HEAD_ABOVE)
+    if fx == nil or fy == nil or hx == nil or hy == nil then
+        return false
+    end
+    local inside = function(sx: number, sy: number): boolean
+        return sx >= 0.04 and sx <= 0.46 and sy >= 0.04 and sy <= 0.96
+    end
+    return inside(fx, fy) and inside(hx, hy)
+end
+
+-- A spot the camera on screen sees whole, on the left: the nearest that
+-- fits, at the player's height. Returns x, y, z and a heading facing the
+-- camera, or nil.
+local function find_spot(): (number?, number?, number?, number?)
+    local me = player_ped()
+    if me == nil then
+        return nil, nil, nil, nil
+    end
+    local ok_p, _, _, pz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
+    local ok_c, cx, cy = ncall("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
+    local ok_r, _, _, yaw = ncall("CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", 2)
+    if not (ok_p and ok_c and ok_r) or type(yaw) ~= "number" or type(cx) ~= "number" or type(cy) ~= "number" then
+        return nil, nil, nil, nil
+    end
+    local a = if HEADING_IN_RADIANS then yaw else math.rad(yaw)
+    for _, dist in ipairs({ 2.2, 2.7, 3.2, 3.8, 4.5, 5.5, 6.5 }) do
+        -- From well left of the view's middle toward it (an angle to the
+        -- left is a larger heading).
+        for _, side in ipairs({ 30, 24, 18, 13, 8, 4 }) do
+            local h = a + math.rad(side)
+            local x, y = cx - math.sin(h) * dist, cy + math.cos(h) * dist
+            if fits_left(x, y, pz) then
+                local facing = math.atan2(-(cx - x), cy - y)
+                return x, y, pz, if HEADING_IN_RADIANS then facing else math.deg(facing)
+            end
+        end
+    end
+    return nil, nil, nil, nil
+end
+
 -- Asks VIbe for the part of the picture the look stands in, for the
 -- phone's window: from its feet to above its head, as wide as the window
--- is shaped.
-local function view_of(ped: string)
+-- is shaped. False when the look is not in the picture.
+local function view_of(ped: string): boolean
     local ok, x, y, z = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
     if not ok then
-        return
+        return false
     end
-    local fx, fy = to_screen(x, y, z - 1.05)
-    local hx, hy = to_screen(x, y, z + 0.95)
+    local fx, fy = to_screen(x, y, z - FEET_BELOW - 0.05)
+    local hx, hy = to_screen(x, y, z + HEAD_ABOVE)
     if fx == nil or hx == nil or fy == nil or hy == nil then
         if preview.shown ~= nil then
             preview.shown = nil
             log("the look is out of the picture")
         end
-        return
+        return false
     end
     local tall = math.abs(fy - hy) * 1.12
     if tall < 0.02 then
-        return
+        return false
     end
     local mid_x, mid_y = (fx + hx) / 2, (fy + hy) / 2
     if preview.shown ~= preview.model then
         preview.shown = preview.model
         log(string.format("the look is in the picture at %.2f, %.2f (%.0f%% of its height)", mid_x, mid_y, tall * 100))
     end
-    -- The window is 456 by WINDOW_H on a 512 by 1024 screen; the frame is
-    -- about 16:9, so a part `tall` high is this wide to keep the shape.
-    local wide = tall * (456 / WINDOW_H) * (9 / 16)
-    vise.events.emit(PHONE, { op = "view", x = mid_x - wide / 2, y = mid_y - tall / 2, w = wide, h = tall })
+    if open then
+        -- The window is 456 by WINDOW_H on a 512 by 1024 screen; the frame
+        -- is about 16:9, so a part `tall` high is this wide to keep the shape.
+        local wide = tall * (456 / WINDOW_H) * (9 / 16)
+        vise.events.emit(PHONE, { op = "view", x = mid_x - wide / 2, y = mid_y - tall / 2, w = wide, h = tall })
+    end
+    return true
 end
 
 local function update_preview(dt: number)
     preview_dir:tick(dt)
     local want = (open or app.visible) and tab == 2 and char_on and vise.native.available()
     if not want then
-        -- The app closing just as the camera took over: the game put the
-        -- phone away for the camera, so the camera stays off this session.
-        if preview.cam ~= nil and preview.cam_age < 1.5 then
-            camera_off = true
-            log("the phone closed as the look's camera took over: the camera stays off this session")
-        end
         preview_clear()
         return
     end
-    preview.cam_age += dt
     local ped = preview.ped
     if ped ~= nil and exists(ped) then
         local ok, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
@@ -1849,9 +1824,18 @@ local function update_preview(dt: number)
             local turn = if HEADING_IN_RADIANS then dt * 0.8 else dt * 0.8 * RAD
             ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h + turn)
         end
-        frame_look(ped)
-        if open then
-            view_of(ped)
+        if view_of(ped) then
+            preview.out_for = 0.0
+        else
+            preview.out_for += dt
+            if preview.out_for > PREVIEW_MOVE_AFTER then
+                preview.out_for = 0.0
+                local x, y, z, facing = find_spot()
+                if x ~= nil then
+                    ViseHelpers.teleport_entity(ped, x :: number, y :: number, z :: number, facing)
+                    log("moved the look back into the picture")
+                end
+            end
         end
     elseif ped ~= nil then
         log("the look " .. tostring(preview.model) .. " was removed by the game; showing it again")
@@ -1881,13 +1865,26 @@ local function update_preview(dt: number)
     if me == nil then
         return
     end
-    local ok, x, y, z = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-    local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
-    if not ok or not ok_h then
-        return
+    local x, y, z, facing = find_spot()
+    if x == nil then
+        -- Nowhere the camera sees a whole person (a wall close in front):
+        -- in front of the player, as the look first stood; moved into the
+        -- picture once the view opens up.
+        if not preview.no_spot then
+            preview.no_spot = true
+            log("no spot in the picture shows a whole person here; the look stands in front of you")
+        end
+        local ok, px, py, pz = ncall("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
+        local ok_h, h = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", me)
+        if not ok or not ok_h then
+            return
+        end
+        local rad = if HEADING_IN_RADIANS then h else h / RAD
+        x, y, z = px - math.sin(rad) * 2.4, py + math.cos(rad) * 2.4, pz
+        facing = h + (if HEADING_IN_RADIANS then math.pi else 180.0)
+    else
+        preview.no_spot = false
     end
-    -- 2.4 m in front of the player, facing them (as the look first stood).
-    local rad = if HEADING_IN_RADIANS then h else h / RAD
     local model = char_model
     preview.model = model
     preview.pending = true
@@ -1895,10 +1892,10 @@ local function update_preview(dt: number)
     log("showing the look " .. model)
     preview_dir:spawn_async({
         model = ViseHelpers.model_hash64(model),
-        x = x - math.sin(rad) * 2.4,
-        y = y + math.cos(rad) * 2.4,
-        z = z,
-        heading = h + (if HEADING_IN_RADIANS then math.pi else 180.0),
+        x = x :: number,
+        y = y :: number,
+        z = z :: number,
+        heading = facing :: number,
         snap_ground = true,
         mission_entity = true,
         block_non_temp_events = true,

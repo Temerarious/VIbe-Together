@@ -157,7 +157,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "vibe-together"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "fontdue",
  "serde",
@@ -168,14 +168,14 @@ dependencies = [
 
 [[package]]
 name = "vt-lobby"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "vt-net",
 ]
 
 [[package]]
 name = "vt-net"
-version = "0.3.1"
+version = "0.3.2"
 
 [[package]]
 name = "zmij"
