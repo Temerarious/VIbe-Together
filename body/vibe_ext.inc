@@ -56,6 +56,9 @@ bool g_ask = false;
 void send_kind(int kind, int from);
 void report(uint64_t model);
 void check_fits(uint64_t model);
+void fresh_tick();
+extern std::unordered_map<uint64_t, double> g_fresh_due;
+constexpr double FRESH_AFTER = 1.0;  // a body settled this long: everyone of the model dressed again (fresh_tick)
 
 // The played person of this model wears its edit too (npc_world_tick).
 bool lets_player(uint64_t model) { return model && g_player.count(model) != 0; }
@@ -407,9 +410,11 @@ void tick()
         e.gen = ++g_npc_gen;
         g_npc_edits.push_back(e);
         g_put[model] = want.text;
+        g_fresh_due[model] = g_now + FRESH_AFTER;  // dressed again once it settles (fresh_tick)
         logf("vibe together: body for model %016llx%s - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds, %zu tattoos", static_cast<unsigned long long>(model),
              want.player ? " (played too)" : "", e.size, e.skin, e.ctl.size(), e.wear.kinds.size(), e.wear.has(TATTOO_KIND) ? e.wear.kinds.at(TATTOO_KIND).size() : size_t(0));
     }
+    fresh_tick();
     static double reported_at = 0;
     if (g_now - reported_at > 1.0) {  // a person of the model may come into the world later: looked for once a second
         reported_at = g_now;
@@ -506,6 +511,67 @@ void check_fits(uint64_t model)
         logf("vibe together: model %s - %d wardrobe piece(s) do not stay on (catalog %s); the app stops asking for them", m, n, list.c_str());
         g_host.emit_event("vibe_together:wear_fail", std::string("{\"model\":\"") + m + "\",\"pieces\":\"" + list + "\"}");
         return;
+    }
+}
+
+// A fresh appearance once a body settles. The editor puts skin tone and shape into an appearance the game has already
+// built, and a face does not always take that live: it can go (the beard, eyes and teeth left floating) until the game
+// builds the person anew, as it does when it dresses them. So a second after a body is put on (no newer one since),
+// everyone of the model - the played character too - is dressed again in exactly what they wear: the game builds them
+// anew, face and skin with the new body, in the same clothes.
+constexpr int FRESH_MAX = 6;  // people of a model dressed again at once
+std::unordered_map<uint64_t, double> g_fresh_due;  // model -> when
+struct Fresh {
+    vise::NativeHandle h;
+    uint32_t c;
+    std::pair<uint64_t, uint64_t> id;
+    double at;
+};
+std::vector<Fresh> g_fresh;
+
+void fresh_tick()
+{
+    for (auto it = g_fresh_due.begin(); it != g_fresh_due.end();) {
+        if (g_now < it->second) {
+            ++it;
+            continue;
+        }
+        const uint64_t model = it->first;
+        it = g_fresh_due.erase(it);
+        if (!g_put.count(model))
+            continue;
+        int n = 0;
+        for (const auto& [p, h] : peds_of_model(model, vise::NativeHandle{})) {
+            if (!p || n >= FRESH_MAX)
+                continue;
+            const auto worn = capture(h);
+            if (worn.size() < 3)
+                continue;
+            const uint32_t c = coll_new();
+            if (!coll_valid(c))
+                continue;
+            int bad = 0;
+            insert_items(c, worn, &bad, nullptr);
+            if (bad > 0 || !internal_request(c)) {
+                coll_release(c);
+                continue;
+            }
+            g_fresh.push_back({h, c, coll_request_id(c), g_now});
+            ++n;
+        }
+        if (n)
+            logf("vibe together: model %016llx - %d person(s) dressed again in what they wear, so the game builds them anew with the new body", static_cast<unsigned long long>(model), n);
+    }
+    for (auto it = g_fresh.begin(); it != g_fresh.end();) {
+        if (request_loaded(it->id)) {
+            apply_request(it->h, it->id);
+            coll_release(it->c);
+            it = g_fresh.erase(it);
+        } else if (g_now - it->at > 10.0) {
+            coll_release(it->c);
+            it = g_fresh.erase(it);
+        } else
+            ++it;
     }
 }
 

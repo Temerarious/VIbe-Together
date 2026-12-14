@@ -962,10 +962,11 @@ local function set_dress(b: number, k: number, v: any)
     body_rev += 1
 end
 
--- Kinds that sit on the face. On a look of the world (not a story character)
--- choosing one takes off parts of the look's own face, and the face can go
--- invisible; left out until the body editor keeps the face.
-local FACE_KINDS = { [33] = true, [34] = true, [35] = true }
+-- Kinds left out of the wardrobe: none now. Facial hair, its colour and the
+-- eyebrows were (choosing one took parts of a preset's face off and the face
+-- went), but that was a woman's piece on a man's body or the face not built
+-- anew after a change; both are handled (wearable, the editor's fresh build).
+local FACE_KINDS: { [number]: boolean } = {}
 
 -- Pieces that do not stay on a preset (the body editor tells: the game keeps
 -- taking them off, and the editor kept dressing the preset anew - the clothes
@@ -1121,19 +1122,26 @@ end
 
 -- The Clothing tab: a line for each kind, with what is worn in it; a Colour
 -- line under a kind whose piece comes in more than one.
-local function wardrobe_rows(add, b: number)
-    if body_cat == nil then
-        add({ kind = "info", label = "Looking for the body editor…" })
-        return
-    end
-    if #wardrobe_kinds == 0 then
-        add({ kind = "info", label = "The body editor offers no wardrobe" })
+-- Hair goes on the Body tab (Hairstyles is where length comes from: there
+-- is no length slider; Hair Color, Facial Hair, its colour and Eyebrows),
+-- the rest of the wardrobe on the Clothing tab.
+local HAIR_KINDS = { [31] = true, [32] = true, [33] = true, [34] = true, [35] = true }
+
+-- hair: true for the hair kinds only (Body tab), false for all but them.
+local function wardrobe_rows(add, b: number, hair: boolean?)
+    if body_cat == nil or #wardrobe_kinds == 0 then
+        if hair ~= true then -- the Body tab says it already
+            add({ kind = "info", label = if body_cat == nil then "Looking for the body editor…" else "The body editor offers no wardrobe" })
+        end
         return
     end
     fetch_next_kind()
+    if hair == true then
+        add({ kind = "header", label = "Hair" })
+    end
     for _, kd in ipairs(wardrobe_kinds) do
         local k = tonumber(kd.k) :: number
-        if k == WARDROBE_TATTOOS or FACE_KINDS[k] then
+        if k == WARDROBE_TATTOOS or FACE_KINDS[k] or (HAIR_KINDS[k] == true) ~= (hair == true) then
             continue
         end
         local name = tostring(kd.name)
@@ -1161,6 +1169,9 @@ local function wardrobe_rows(add, b: number)
             if #fitting(st) > 0 then
                 table.insert(shown, st)
             end
+        end
+        if #shown == 0 and cur == nil then
+            continue -- nothing of this kind for this body (a woman's facial hair)
         end
         -- "None" only where nothing shows that should not: hair and the like,
         -- and the accessories (hats off), not the main clothes.
@@ -1233,6 +1244,9 @@ local function wardrobe_rows(add, b: number)
                 })
             end
         end
+    end
+    if hair == true then
+        return -- the actions for the whole wardrobe are on the Clothing tab
     end
     local count = 0
     for key in pairs(dress[b]) do
@@ -1716,6 +1730,7 @@ local function character_rows(add)
     })
     if edit_tab == 1 then
         body_rows(add, body)
+        wardrobe_rows(add, body, true)
     else
         wardrobe_rows(add, body)
     end
