@@ -35,7 +35,8 @@ The app has two tabs:
     people in the world of the same model wear the same body.
   - **Clothing**: a line for each kind of the body editor's catalog (clothes,
     hats, glasses, jewellery, hair, makeup ...) with what is worn in it, and
-    a colour line under it. Facial hair, beard and brow colour and eyebrows
+    a colour line under it. A Man gets men's and anyone's pieces, a Woman
+    women's and anyone's. Facial hair, beard and brow colour and eyebrows
     are left out for now: on presets they can make the face invisible. A
     piece that does not stay on a preset (the game keeps taking it off) is
     found by the body editor, no longer put on, and hidden on that preset;
