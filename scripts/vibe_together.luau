@@ -2796,12 +2796,6 @@ local function draw_phone_panel()
         local fw = pmeasure(screen.footer, 18)
         ptext((P_W - fw) / 2, P_FOOTER_Y, 18, P_MUTED, screen.footer)
     end
-    if not docked then
-        -- Under the phone: the phone in your hand can go.
-        local hint = "Put the phone away to free your hands - this stays"
-        local hw = pmeasure(hint, 19)
-        ptext((P_W - hw) / 2, P_H + 86, 19, P_TEXT, hint)
-    end
 end
 
 vise.ui.on_hud(function()
