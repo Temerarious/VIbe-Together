@@ -31,9 +31,9 @@ The app has two tabs:
   you from the front (on foot only; your own camera setting is not changed,
   and closing the tab gives the view back) and the phone's screen shows large
   on the right of the screen. Opened from the phone, the app goes on the
-  screen in a phone frame and the phone is put away (the game would turn a
-  phone in hand to that camera); the same keys work (B on the tabs closes
-  it). **F7** opens it the same way. Turn yourself with **Q / E** or
+  screen in a phone frame and closes the phone (its EXIT is pressed for you);
+  the same keys work (B on the tabs closes the app). **F7** opens it the same
+  way. Turn yourself with **Q / E** or
   the right stick. Under the preset, two tabs:
   - **Body**: height, body fat, muscle, body sliders (breasts for a Woman),
     skin tone, skin warmth, wet look, freckles and moles, **Face shape** (head,
@@ -51,6 +51,12 @@ The app has two tabs:
   Your character's own F5 choices are kept aside the first time
   (`<character file>.vibe-backup` next to the body editor) and come back when
   **Use the preset's look** goes off.
+
+Another mod that changes the game's dress routine - the Protagonist Swap mod
+(`vicky-love.asi`, for one) - keeps the body editor's dress gate out (its log
+says "dress gate: not in place"): without the gate the game's own outfit goes
+on after cutscenes, sleep and shops, and the look's clothes come back late or
+not at all. Use one of them.
 
 VIbe Together comes with its own build of the Modmee Character Editor (the
 body editor). If the launcher says plugins/modmee.asi belongs to Modmee
