@@ -74,6 +74,19 @@ void leaveServer(uint64_t now) {
     drops::reset();
     logsend::reset();
     ui::rosterReset();
+    // What is the last server's and not the session's (14-15 December: every change of server said "Lost the
+    // connection" at the new one's welcome, from the old server's last pong; the old server's clock offset was kept;
+    // our car was asked back under the old server's entity number).
+    g_lastPong = 0;
+    g_clock.have = false;
+    g_reclaim.clear();
+    for (auto& [local, mv] : g_myVehicles) mv.net = 0;  // claimed anew at the welcome
+    ui::g_link = 0;
+    ui::g_serverVerAsked = false;
+    {
+        std::lock_guard<std::mutex> lock(ui::g_serverVerMu);
+        ui::g_serverVer.clear();
+    }
     g_lastHello = 0;
     (void)now;
 }
