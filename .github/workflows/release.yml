@@ -98,6 +98,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
           cmake --build "$vh/build" --config Release --target ViceHook
           if ($LASTEXITCODE) { throw 'ViceHook build failed' }
+          ./vimp-src/tools/fetch-opus.ps1 # libopus for its voice chat, checked by its SHA-256
+          if ($LASTEXITCODE) { throw 'libopus fetch failed' }
           Copy-Item vimp/vimp_vibe.inc vimp-src/client/
           git -C vimp-src apply --verbose ../vimp/vimp-vibe.patch
           if ($LASTEXITCODE) { throw 'vimp-vibe.patch does not apply' }
