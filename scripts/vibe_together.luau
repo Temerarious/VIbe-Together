@@ -1,7 +1,7 @@
 --!nonstrict
 -- VIbe Together: lobbies from the phone, and the other players in your world.
 --
--- The VIbe app on the phone (or F7) opens the app: Join a lobby (the lobbies on
+-- The VIbe app on the phone (or F10) opens the app: Join a lobby (the lobbies on
 -- your network, or a join code you copied), or Create one (player limit, shown
 -- on your network or code only). In a lobby the host can copy the join code,
 -- change the player limit, remove players and close the lobby; others leave.
@@ -18,7 +18,7 @@ local NpcDirector = require("npc_director")
 local ViseHelpers = require("vise_helpers")
 
 local CMD = "vibe_together:cmd"
-local APP_KEY = "F7"
+local APP_KEY = "F10" -- F7 is the game's first-person key
 local SEND_EVERY = 0.05
 local LOOK_EVERY = 3.0
 -- In this game build GET_ENTITY_HEADING and SET_ENTITY_HEADING use radians;
@@ -1862,7 +1862,7 @@ local app -- the app beside the phone
 local mirror_on = false
 -- Docked: the app on the screen without the phone - the phone put away while
 -- the Character tab is open (your hands are free: no arm turned to show the
--- phone to the camera), or opened with F7. The same panel and keys; the game's
+-- phone to the camera), or opened with F10. The same panel and keys; the game's
 -- own actions are kept from those keys meanwhile (DOCK_BLOCK).
 local docked = false
 -- The game actions VISE's own menus keep from the game (scripts/lib/
@@ -2327,7 +2327,7 @@ local function phone_away_tick(dt: number): boolean
 end
 
 -- from_tile: opened from the phone's own tile, so the phone is up whatever
--- the game says this frame; the app goes on the phone. F7 opens it beside the
+-- the game says this frame; the app goes on the phone. F10 opens it beside the
 -- phone when the phone is down.
 local function open_app(from_tile: boolean?)
     if from_tile == true then
@@ -2494,7 +2494,7 @@ local CAM_UP = 0.35 -- above your position (m)
 local CAM_AIM_UP = 0.05 -- where it looks: your middle, a little up (m)
 local CAM_FOV = 55.0 -- vertical field of view (degrees): head to toe
 local TURN_SPEED = 2.2 -- turning you by hand (radians a second)
-local dress_cam = { handle = nil :: number?, frozen = nil :: any, failed = 0.0, said = false, x = 0.0, y = 0.0, z = 0.0, yaw = 0.0, pitch = 0.0 }
+local dress_cam = { handle = nil :: number?, frozen = nil :: any, release = 0.0, failed = 0.0, said = false, x = 0.0, y = 0.0, z = 0.0, yaw = 0.0, pitch = 0.0 }
 
 local function dress_cam_off()
     if dress_cam.handle ~= nil then
@@ -2511,6 +2511,22 @@ local function dress_cam_off()
     if dress_cam.frozen ~= nil then
         pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", dress_cam.frozen, false)
         dress_cam.frozen = nil
+        -- The body you play may not be the one held still: a look going on can give you another. Whoever you play
+        -- now is let go too, and again every frame for a few seconds (0.5.6: stuck, walking on the spot, after the
+        -- app closed).
+        dress_cam.release = 3.0
+    end
+end
+
+-- After the dressing camera: you are let go every frame for a few seconds, whatever body you play.
+local function release_player(dt: number)
+    if dress_cam.release <= 0.0 or dress_cam.handle ~= nil then
+        return
+    end
+    dress_cam.release = math.max(0.0, dress_cam.release - dt)
+    local me = player_ped()
+    if me ~= nil then
+        pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", me, false)
     end
 end
 
@@ -2576,6 +2592,7 @@ local function update_preview(dt: number)
     local want = (open or app.visible) and tab == 2 and char_on and vise.native.available()
     if not want then
         dress_cam_off()
+        release_player(dt)
         mirror_on = false
         return
     end
