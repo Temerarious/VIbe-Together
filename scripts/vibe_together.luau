@@ -1299,7 +1299,7 @@ end
 
 -- The body ----------------------------------------------------------------------
 --
--- Height, body fat, muscle, body sliders, skin tone and tattoos, through the body
+-- Body fat, muscle, body sliders, skin tone and tattoos, through the body
 -- editor that comes with VIbe Together (a build of the Modmee editor with an
 -- interface for this app). The app sends the body as lines (see the editor's
 -- vibe_ext.inc) for the online character's model, and the editor puts it on
@@ -1311,10 +1311,6 @@ local BODY_LEASE = 5.0 -- sent again this often (the editor lets go after 15 s)
 
 local body_ask_in = 0.0
 
-local HEIGHTS = { "Own" }
-for i = 1, 12 do
-    table.insert(HEIGHTS, "+" .. tostring(i * 2) .. "%")
-end
 local function steps(from: number, to: number, step: number): { string }
     local out = { "Own" }
     for v = from, to, step do
@@ -1364,9 +1360,8 @@ end
 local function body_text(b: number, model: string?): string
     local s = shapes[b]
     local lines = {}
-    if type(s.height) == "number" and s.height > 1 then
-        table.insert(lines, string.format("size %.3f", 1.0 + (s.height - 1) * 0.02))
-    end
+    -- No height: a taller body holds the phone out of the camera's view (0.5.8).
+    -- A height saved before is left unsent, so the body is the look's own size.
     if type(s.fat) == "number" and s.fat > 1 then
         table.insert(lines, string.format("fat %.2f", SHAPE_VALUES[s.fat] / 100))
     end
@@ -1596,7 +1591,7 @@ end
 local function body_rows(add, b: number)
     if body_cat == nil then
         add({ kind = "info", label = "Looking for the body editor…" })
-        add({ kind = "info", label = "Height, shape, skin and tattoos come with VIbe Together's body editor" })
+        add({ kind = "info", label = "Shape, skin and tattoos come with VIbe Together's body editor" })
         return
     end
     local s = shapes[b]
@@ -1612,7 +1607,6 @@ local function body_rows(add, b: number)
             end,
         })
     end
-    choice("Height", HEIGHTS, "height")
     choice("Body fat", SHAPE_STEPS, "fat")
     choice("Muscle", MUSCLE_STEPS, "muscle")
     choice("Skin tone", SKIN_STEPS, "skin")
@@ -1723,7 +1717,6 @@ local function body_rows(add, b: number)
             save_shape(b)
         end,
     })
-    add({ kind = "info", label = "Height only goes taller than the look's own" })
 end
 
 vise.events.on("vibe_together:body_catalog", function(cat)
