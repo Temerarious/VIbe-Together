@@ -11,7 +11,7 @@ installs both.
 
 ## Using it
 
-Open **VIbe Together** on the phone (or press **F7**). With a VIbe that can
+Open **VIbe Together** on the phone (or press **F10**). With a VIbe that can
 draw on the phone (1.0.3 on), the app opens on the phone's own screen and
 takes the phone's buttons while it is open: d-pad (or arrows) to move,
 left and right to change a setting or the tab, A (Enter) to choose, B
@@ -32,7 +32,7 @@ The app has two tabs:
   and closing the tab gives the view back) and the phone's screen shows large
   on the right of the screen. Opened from the phone, the app goes on the
   screen in a phone frame and closes the phone (its EXIT is pressed for you);
-  the same keys work (B on the tabs closes the app). **F7** opens it the same
+  the same keys work (B on the tabs closes the app). **F10** opens it the same
   way. Turn yourself with **Q / E** or
   the right stick. Under the preset, two tabs:
   - **Body**: height, body fat, muscle, body sliders (breasts for a Woman),

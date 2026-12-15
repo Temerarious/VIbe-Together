@@ -506,7 +506,15 @@ void story_body(const std::string& text)
     if (wear != g_story.wear_on) {
         g_story.wear_on = wear;
         wd_changed("VIbe Together");
+        // As F5 does when it closes with a changed set (creator.inc): the set is committed as the played character's
+        // outfit - also the one the game gives back after sleeping (dressgate.inc: commit_outfit, choose_after_sleep) -
+        // the keeper puts it on at once, and Jason's look (a person's look on him) goes on again with the set laid over
+        // it. Without the last, his look machine kept the look's own clothes and no pick of the phone's showed.
+        commit_outfit(g_cc_who);
         g_wd_keep_kick = g_now;  // the wardrobe keeper at once and four times a second, as when F5 closes with a new set
+        if (g_cc_who == PERSCHAR_JASON && g_ol.who == g_cc_who && g_ol.st == OlState::On)
+            g_ol_kick_real = true;
+        logf("vibe together: the wardrobe set changed - it goes on the story character now");
     }
     cc_save();
     logf("vibe together: the story character's body - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds", g_cc_size, g_cc_skin, g_cc_over.size(),
