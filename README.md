@@ -69,6 +69,18 @@ Character Editor, remove that one first, then install or update VIbe Together.
 - **Join a lobby**: pick one found on your network, or copy a friend's code
   and choose **Join with copied code**. **Leave lobby** takes you back to your
   own game.
+- **VI:MP servers**: VI:MP's dedicated servers, from its public list, with
+  players, ping and whether they need a password. Choose one to join it in
+  the game you are playing - no VI:MP launcher, no restart. For a server with
+  a password, copy the password (Ctrl+C) first; **Join copied address** joins
+  a `host:port` you copied. **Leave server** takes you back to your own game.
+  On a VI:MP server, VI:MP shows the other players (with its own voice chat:
+  push to talk on **N**) and the app's own lobby is left. It needs **VI:MP for
+  VIbe** from the launcher's Mod Store: VI:MP's client built with VIbe
+  Together's way in (`vimp/` in this repository), with the ViceHook it is
+  built for. Its `vimp.ini` starts with `server=none`: until you pick a
+  server, VI:MP does nothing in your game. You join in the game you are in
+  (your story, not VI:MP's freeroam start).
 
 Beside the phone, the app's screens need `enable_overlay = true` in
 `vise.ini`.

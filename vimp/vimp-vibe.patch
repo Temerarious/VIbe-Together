@@ -1,0 +1,72 @@
+diff --git a/client/vimp.cpp b/client/vimp.cpp
+index 5dc4d09..805aac3 100644
+--- a/client/vimp.cpp
++++ b/client/vimp.cpp
+@@ -7456,6 +7456,9 @@ void netDisconnect(uint64_t now) {
+     }
+ }
+ 
++// VIbe Together: joining, leaving and changing servers from the game (vimp_vibe.inc).
++#include "vimp_vibe.inc"
++
+ // ---- the player's own pages and theme (personal.h) -----------------------------------------------------------
+ // The theme: once, before anything is drawn. Only colours; what it holds otherwise is left for later versions.
+ void loadTheme() {
+@@ -7565,6 +7568,9 @@ void tick() {
+ 
+ void tickBody() {
+     uint64_t now = nowMs();
++    // VIbe Together: a server asked for is joined here; with none, nothing of the session runs.
++    vibe::pump(now);
++    if (vibe::g_idle) return;
+     Ped me = PLAYER::PLAYER_PED_ID();
+     g_step = "pause";
+     pausekeep::step(me, now);
+@@ -7998,7 +8004,10 @@ void scriptMain() {
+     if (getGameVersion() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
+     native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
+                          g_cfg.promptDebug);
+-    if (!openSocket()) {
++    vibe::g_idle = vibe::idleServer(g_cfg.server);
++    if (vibe::g_idle) {
++        logf("vibe: server=%s: idle until VIbe Together asks for a server", g_cfg.server.c_str());
++    } else if (!openSocket()) {
+         while (true) {
+             drawText("VI:MP: could not open the network (see vimp.log)", 0.01f, 0.965f, 0.02f, 0xFF6060FFu, 0);
+             WAIT(0);
+@@ -8023,6 +8032,35 @@ void scriptMain() {
+ 
+ }  // namespace
+ 
++// VIbe Together's way in (vimp_vibe.inc). Any thread: the ask is taken up at the client's next frame.
++extern "C" __declspec(dllexport) int vimp_vibe_api() { return 1; }
++
++// Joins `server` (host:port), leaving the one we are on; `password` and `name` may be null or empty (the name
++// then stays vimp.ini's). 0: noted.
++extern "C" __declspec(dllexport) int vimp_vibe_connect(const char* server, const char* password, const char* name) {
++    if (!server || std::strlen(server) > 255 || (password && std::strlen(password) > 64) || (name && std::strlen(name) > 32))
++        return -1;
++    std::lock_guard<std::mutex> lock(vibe::g_mx);
++    vibe::g_ask = vibe::Ask{true, false, server, password ? password : "", name ? name : ""};
++    return 0;
++}
++
++// Leaves the server and stays idle. 0: noted.
++extern "C" __declspec(dllexport) int vimp_vibe_leave() {
++    std::lock_guard<std::mutex> lock(vibe::g_mx);
++    vibe::g_ask = vibe::Ask{true, true, "", "", ""};
++    return 0;
++}
++
++// The client's state as JSON into `out` (`cap` bytes, with its terminating 0): the length it needs (copied when it
++// fits).
++extern "C" __declspec(dllexport) int vimp_vibe_status(char* out, int cap) {
++    std::lock_guard<std::mutex> lock(vibe::g_mx);
++    int need = static_cast<int>(vibe::g_status.size()) + 1;
++    if (out && cap >= need) std::memcpy(out, vibe::g_status.c_str(), static_cast<size_t>(need));
++    return need;
++}
++
+ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
+     if (reason == DLL_PROCESS_ATTACH) {
+         g_self = module;

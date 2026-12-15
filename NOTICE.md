@@ -27,6 +27,20 @@ builds on, are in `licences/body-editor/` in the release. The interface
 follows the design of the modmee-vimp fork's `vimp_ext.inc`
 (GPL-3.0-or-later).
 
+## VI:MP (GPL-3.0-or-later)
+
+Copyright (c) the VI:MP contributors.
+
+`VI-MP-for-VIbe-<version>.zip` in the release is VI:MP's client
+(`mods/vimp.asi`) built from its source at commit
+`6c962b44f683a419cb31d599f465f973ae53bb3c` (v0.3.1,
+https://github.com/bcortezf/VI-MP), modified: this repository adds
+`vimp/vimp_vibe.inc` and applies `vimp/vimp-vibe.patch` (changed 14 Dec
+2026), so VIbe Together's app can join, leave and change servers while the
+game runs. The ViceHook beside it (`mods/ViceHook.dll`) is built as that
+commit's release workflow builds it. VI:MP's licence and third-party notices
+are in `licences/vi-mp/` in that zip.
+
 ## Inter (SIL Open Font License 1.1)
 
 Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
