@@ -35,7 +35,7 @@ The app has two tabs:
   the same keys work (B on the tabs closes the app). **F8** opens it the same
   way. Turn yourself with **Q / E** or
   the right stick. Under the preset, two tabs:
-  - **Body**: height, body fat, muscle, body sliders (breasts for a Woman),
+  - **Body**: body fat, muscle, body sliders (breasts for a Woman),
     skin tone, skin warmth, wet look, freckles and moles, **Face shape** (head,
     jaw, chin, cheeks, nose, lips, eyes, ears, teeth, neck), **Bounce** and
     **Clothes fit**, tattoos, and **Hair**: hairstyle (length comes from the
