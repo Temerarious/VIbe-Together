@@ -9,6 +9,7 @@ mod ffi;
 pub mod phone;
 pub mod screen;
 pub mod session;
+pub mod vimp;
 
 use std::{
     ffi::c_void,
@@ -24,6 +25,7 @@ use std::{
 use ffi::{HostApi, PluginInfo, StrView};
 use phone::{Phone, EV_PHONE, EV_PHONE_STATE};
 use session::{Command, Out, Session, EV_CMD};
+use vimp::{Vimp, EV_VIMP};
 
 const NAME: &str = "VIbe Together";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -39,6 +41,8 @@ struct Plugin {
     sub: ffi::Handle,
     phone_sub: ffi::Handle,
     phone: Arc<Mutex<Phone>>,
+    vimp_sub: ffi::Handle,
+    vimp: Arc<Mutex<Vimp>>,
     start: Instant,
 }
 
@@ -97,14 +101,33 @@ unsafe extern "C" fn on_phone(_user: *mut c_void, _name: StrView, payload: StrVi
     }));
 }
 
+unsafe extern "C" fn on_vimp(_user: *mut c_void, _name: StrView, payload: StrView) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(text) = payload.as_str() else { return };
+        let (vimp, outbox, host) = {
+            let guard = PLUGIN.lock().unwrap();
+            let Some(p) = guard.as_ref() else { return };
+            (p.vimp.clone(), p.outbox.clone(), p.host as *const HostApi)
+        };
+        let out = vimp.lock().unwrap().handle(text, &outbox);
+        for o in &out {
+            emit(host, o);
+        }
+    }));
+}
+
 unsafe extern "C" fn on_tick(_user: *mut c_void, _dt: f64) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let (session, outbox, start, host) = {
+        let (session, outbox, start, host, vimp) = {
             let guard = PLUGIN.lock().unwrap();
             let Some(p) = guard.as_ref() else { return };
             p.phone.lock().unwrap().tick();
-            (p.session.clone(), p.outbox.clone(), p.start, p.host as *const HostApi)
+            (p.session.clone(), p.outbox.clone(), p.start, p.host as *const HostApi, p.vimp.clone())
         };
+        let client = vimp.lock().unwrap().tick();
+        if let Some(o) = client {
+            emit(host, &o);
+        }
         // Emit with no lock held: a handler may send a command straight back.
         let pending: Vec<Out> = std::mem::take(&mut *outbox.lock().unwrap());
         for o in &pending {
@@ -160,13 +183,16 @@ pub unsafe extern "C" fn vise_plugin_init(host: *const HostApi, info: *mut Plugi
         };
         let mut sub = ffi::Handle::default();
         let mut phone_sub = ffi::Handle::default();
+        let mut vimp_sub = ffi::Handle::default();
         let mut tick = ffi::Handle::default();
         let s = (h.subscribe_event.unwrap())(h.ctx, StrView::of(EV_CMD), on_event, std::ptr::null_mut(), &mut sub);
         let _ = (h.subscribe_event.unwrap())(h.ctx, StrView::of(EV_PHONE), on_phone, std::ptr::null_mut(), &mut phone_sub);
+        let _ = (h.subscribe_event.unwrap())(h.ctx, StrView::of(EV_VIMP), on_vimp, std::ptr::null_mut(), &mut vimp_sub);
         let phone = Arc::new(Mutex::new(Phone::new()));
+        let vimp = Arc::new(Mutex::new(Vimp::new()));
         let t = (h.register_tick.unwrap())(h.ctx, on_tick, std::ptr::null_mut(), &mut tick);
         *PLUGIN.lock().unwrap() =
-            Some(Plugin { host: host as usize, session, outbox, stop, thread, tick, sub, phone_sub, phone, start });
+            Some(Plugin { host: host as usize, session, outbox, stop, thread, tick, sub, phone_sub, phone, vimp_sub, vimp, start });
         (s, t)
     }));
     match result {
@@ -203,6 +229,7 @@ pub unsafe extern "C" fn vise_plugin_shutdown(host: *const HostApi) {
             if let Some(f) = h.unsubscribe_event {
                 f(h.ctx, p.sub);
                 f(h.ctx, p.phone_sub);
+                f(h.ctx, p.vimp_sub);
             }
         }
     }));

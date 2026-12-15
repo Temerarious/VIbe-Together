@@ -9,6 +9,11 @@
 # The body editor is the Modmee Character Editor at a pinned commit, with this
 # repository's interface added (body/vibe_ext.inc, body/modmee.patch), built
 # with MSVC against VISE's SDK headers at a pinned commit.
+#
+# VI-MP-for-VIbe-<version>.zip: VI:MP's client (bcortezf/VI-MP at a pinned
+# release) with VIbe Together's way to join from the game (vimp/vimp_vibe.inc,
+# vimp/vimp-vibe.patch), and the ViceHook VI:MP builds it against, as the
+# launcher's mods folder takes them. Its vimp.ini starts with server=none.
 name: Release
 
 on:
@@ -31,6 +36,8 @@ env:
   MODMEE_COMMIT: adf2ce2b02f45a3603e844e7bc25e98005114464
   VISE_REPO: https://github.com/letilav0/VISE.git
   VISE_COMMIT: 81f76bf3e4a48b5b092cae2b6a53da9c9bdb5ca2 # v0.5.2: the VISE the VIbe launcher installs
+  VIMP_REPO: https://github.com/bcortezf/VI-MP.git
+  VIMP_COMMIT: 6c962b44f683a419cb31d599f465f973ae53bb3c # v0.3.1
 
 jobs:
   release:
@@ -68,6 +75,37 @@ jobs:
         run: |
           cmake -S body-src/source -B body-build -A x64 -DVISE_SDK="${{ github.workspace }}/vise-src/sdk/include"
           cmake --build body-build --config Release
+      - name: VI:MP for VIbe
+        shell: pwsh
+        run: |
+          git clone --quiet $env:VIMP_REPO vimp-src
+          git -C vimp-src checkout --quiet $env:VIMP_COMMIT
+          # ViceHook as VI:MP's own release builds it: the repository and commit its workflow pins, its patches on top.
+          $wf = Get-Content -Raw vimp-src/.github/workflows/release.yml
+          $vhRepo = [regex]::Match($wf, 'VICEHOOK_REPO:\s*(\S+)').Groups[1].Value
+          $vhCommit = [regex]::Match($wf, 'VICEHOOK_COMMIT:\s*([0-9a-f]{40})').Groups[1].Value
+          if (-not $vhRepo -or -not $vhCommit) { throw 'no ViceHook pin in VI:MP release.yml' }
+          $vh = Join-Path $env:RUNNER_TEMP 'vicehook'
+          git -c init.defaultBranch=main init -q $vh
+          git -C $vh config core.autocrlf false
+          git -C $vh fetch -q --depth 1 $vhRepo $vhCommit
+          git -C $vh checkout -q FETCH_HEAD
+          Get-ChildItem vimp-src/third_party/vicehook-patches/*.patch | Sort-Object Name | ForEach-Object {
+            git -C $vh apply --whitespace=nowarn $_.FullName
+            if ($LASTEXITCODE) { throw "ViceHook patch $($_.Name) does not apply" }
+          }
+          cmake -S $vh -B "$vh/build" -A x64
+          if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
+          cmake --build "$vh/build" --config Release --target ViceHook
+          if ($LASTEXITCODE) { throw 'ViceHook build failed' }
+          Copy-Item vimp/vimp_vibe.inc vimp-src/client/
+          git -C vimp-src apply --verbose ../vimp/vimp-vibe.patch
+          if ($LASTEXITCODE) { throw 'vimp-vibe.patch does not apply' }
+          cmake -S vimp-src/client -B vimp-build -A x64 "-DVICEHOOK_DIR=$vh"
+          if ($LASTEXITCODE) { throw 'vimp.asi configure failed' }
+          cmake --build vimp-build --config Release --target vimp
+          if ($LASTEXITCODE) { throw 'vimp.asi build failed' }
+          "VICEHOOK_BUILD=$vh" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Package
         shell: pwsh
         run: |
@@ -89,9 +127,22 @@ jobs:
             Out-File -Encoding utf8 "$stage/licences/body-editor/SOURCE.txt"
           $zip = "VIbe-Together-$version.zip"
           Compress-Archive -Path "$stage/*" -DestinationPath $zip
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  $zip" | Out-File -Encoding ascii SHA256SUMS.txt
+          # VI:MP for VIbe: the client and its ViceHook in mods\, vimp.ini idle until the app picks a server.
+          $vstage = "vimp-stage"
+          New-Item -ItemType Directory -Force "$vstage/mods", "$vstage/licences/vi-mp" | Out-Null
+          Copy-Item vimp-build/Release/vimp.asi "$vstage/mods/"
+          Copy-Item "$env:VICEHOOK_BUILD/build/Release/ViceHook.dll" "$vstage/mods/"
+          (Get-Content -Raw vimp-src/client/vimp.ini.example) -replace '(?m)^server=.*$', 'server=none' |
+            Set-Content -NoNewline -Encoding utf8 "$vstage/mods/vimp.ini"
+          Copy-Item vimp-src/LICENSE, vimp-src/THIRD_PARTY.md, vimp/vimp_vibe.inc, vimp/vimp-vibe.patch "$vstage/licences/vi-mp/"
+          "Source: $env:VIMP_REPO at $env:VIMP_COMMIT, with vimp_vibe.inc added and vimp-vibe.patch applied; ViceHook as that commit's release workflow builds it." |
+            Out-File -Encoding utf8 "$vstage/licences/vi-mp/SOURCE.txt"
+          $vzip = "VI-MP-for-VIbe-$version.zip"
+          Compress-Archive -Path "$vstage/*" -DestinationPath $vzip
+          $sums = foreach ($f in @($zip, $vzip)) { "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $f" }
+          $sums | Out-File -Encoding ascii SHA256SUMS.txt
           "ZIP=$zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "VZIP=$vzip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Keep the build
         if: github.ref_type != 'tag' && github.event_name != 'release'
         uses: actions/upload-artifact@v4
@@ -99,6 +150,7 @@ jobs:
           name: vibe-together-test
           path: |
             ${{ env.ZIP }}
+            ${{ env.VZIP }}
             SHA256SUMS.txt
       - name: Publish
         if: github.ref_type == 'tag' || github.event_name == 'release'
@@ -109,7 +161,7 @@ jobs:
           $tag = if ("${{ github.event_name }}" -eq "release") { "${{ github.event.release.tag_name }}" } else { "${{ github.ref_name }}" }
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag "${{ env.ZIP }}" SHA256SUMS.txt --clobber
+            gh release upload $tag "${{ env.ZIP }}" "${{ env.VZIP }}" SHA256SUMS.txt --clobber
           } else {
-            gh release create $tag "${{ env.ZIP }}" SHA256SUMS.txt --title "VIbe Together $tag" --notes-file README.md
+            gh release create $tag "${{ env.ZIP }}" "${{ env.VZIP }}" SHA256SUMS.txt --title "VIbe Together $tag" --notes-file README.md
           }

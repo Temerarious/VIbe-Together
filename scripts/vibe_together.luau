@@ -39,6 +39,16 @@ end
 -- ---------------------------------------------------------------------------
 
 local state = { mode = "off", players = {}, found = {}, message = "" }
+-- VI:MP's servers (plugin/src/vimp.rs): the public list, and the VI:MP client
+-- in this game (missing, old: VI:MP's own build, ready: VI:MP for VIbe).
+local vimp = { servers = {}, listing = false, listed = false, error = "", client = "missing", status = nil :: any, note = "" }
+local function vimp_send(cmd)
+    vise.events.emit("vibe_together:vimp", cmd)
+end
+local function vimp_on(): boolean
+    local st = vimp.status
+    return vimp.client == "ready" and type(st) == "table" and (st.state == "joined" or st.state == "joining")
+end
 local looks = {} -- id -> { model, items }
 local poses = {} -- id -> pose
 local name = vise.storage.get("name")
@@ -1893,6 +1903,9 @@ local function go(to: string)
     end
     if to == "join" then
         send({ op = "scan" })
+    elseif to == "vimp" then
+        vimp.listing = true
+        vimp_send({ op = "list" })
     end
 end
 
@@ -2001,11 +2014,77 @@ local function lobby_rows(add)
         page = "home"
     end
 
+    if vimp_on() and page ~= "vimp" then
+        page = "vimp" -- on a VI:MP server: its page, until we leave it
+    end
+
     if page == "home" then
         message()
         add({ kind = "info", label = "Playing as " .. name })
         add({ kind = "action", label = "Join a lobby", on_select = function() go("join") end })
         add({ kind = "action", label = "Create a lobby", on_select = function() go("create") end })
+        add({ kind = "action", label = "VI:MP servers", detail = "Dedicated servers", on_select = function() go("vimp") end })
+    elseif page == "vimp" then
+        if #vimp.note > 0 then
+            add({ kind = "info", label = vimp.note })
+        end
+        if vimp.client == "missing" then
+            add({ kind = "info", label = "Install VI:MP for VIbe from the launcher's Mod Store to join these." })
+        elseif vimp.client == "old" then
+            add({ kind = "info", label = "This VI:MP cannot join from the game: install VI:MP for VIbe from the Mod Store." })
+        end
+        local st = vimp.status
+        if vimp_on() then
+            add({ kind = "header", label = if st.state == "joined" then "On a VI:MP server" else "Joining…" })
+            add({ kind = "info", label = tostring(st.server) })
+            if st.state == "joined" then
+                add({ kind = "info", label = "Players", detail = tostring(st.players or 0) })
+            end
+            add({ kind = "action", label = "Leave server", on_select = function() vimp_send({ op = "leave" }) end })
+            return
+        end
+        if type(st) == "table" and st.state == "refused" and type(st.refused) == "string" and #st.refused > 0 then
+            add({ kind = "info", label = "Not let in: " .. st.refused })
+        end
+        add({ kind = "header", label = if vimp.listing then "Asking VI:MP for its servers…" else "VI:MP servers" })
+        if #vimp.error > 0 then
+            add({ kind = "info", label = vimp.error })
+        end
+        for _, sv in ipairs(vimp.servers) do
+            local bits = { string.format("%d/%d", sv.players or 0, sv.max or 0) }
+            if type(sv.ping) == "number" then
+                table.insert(bits, tostring(sv.ping) .. " ms")
+            end
+            if sv.locked then
+                table.insert(bits, "password")
+            end
+            if sv.official then
+                table.insert(bits, 1, "official")
+            end
+            add({
+                kind = "action",
+                label = tostring(sv.name),
+                detail = table.concat(bits, " · "),
+                on_select = function()
+                    vimp.note = if sv.locked then "Password: copy it (Ctrl+C) first, then choose the server." else ""
+                    vimp_send({ op = "connect", server = sv.addr, name = name, password_copied = sv.locked == true })
+                end,
+            })
+        end
+        if vimp.listed and #vimp.servers == 0 and not vimp.listing and #vimp.error == 0 then
+            add({ kind = "info", label = "No public servers right now" })
+        end
+        add({ kind = "action", label = "Refresh list", on_select = function() go("vimp") end })
+        add({ kind = "header", label = "Have an address?" })
+        add({
+            kind = "action",
+            label = "Join copied address",
+            detail = "Ctrl+C host:port first",
+            on_select = function()
+                vimp_send({ op = "connect", server_copied = true, name = name })
+            end,
+        })
+        add({ kind = "action", label = "Back", on_select = function() go("home") end })
     elseif page == "join" then
         message()
         add({ kind = "header", label = if state.scanning then "Looking on your network…" else "On your network" })
@@ -2170,7 +2249,7 @@ app = PhoneApp.create_app({
     subtitle = "Play together",
     rows = {},
     on_back = function()
-        if tab == 1 and (page == "join" or page == "create") then
+        if tab == 1 and (page == "join" or page == "create" or (page == "vimp" and not vimp_on())) then
             go("home")
             app:set_rows(rows_now(true))
         else
@@ -2402,7 +2481,7 @@ local function phone_input()
             row.on_change(row.value % #row.choices + 1)
         end
     elseif pressed("BACKSPACE", "B") then
-        if tab == 1 and (page == "join" or page == "create") then
+        if tab == 1 and (page == "join" or page == "create" or (page == "vimp" and not vimp_on())) then
             go("home")
         elseif sel > 0 then
             sel = 0
@@ -2831,6 +2910,42 @@ vise.events.on("vibe_together:state", function(s)
     if (s.mode == "hosting" or s.mode == "joined") and was ~= "hosting" and was ~= "joined" then
         last_model = nil -- a new lobby has not heard our look yet
         look_acc = LOOK_EVERY
+    end
+    refresh_rows()
+end)
+
+-- VI:MP: the list, what an ask did, and the client's state. On a VI:MP server
+-- the app's own lobby is left: VI:MP shows the other players then.
+vise.events.on("vibe_together:vimp_state", function(m)
+    if type(m) ~= "table" then
+        return
+    end
+    if m.kind == "list" then
+        vimp.listing = false
+        vimp.listed = true
+        vimp.servers = if type(m.servers) == "table" then m.servers else {}
+        vimp.error = if type(m.error) == "string" then "Could not get the list: " .. m.error else ""
+    elseif m.kind == "result" then
+        if m.ok then
+            if m.op == "leave" then
+                vimp.note = "Left the server"
+            end
+        else
+            vimp.note = tostring(m.error or "That did not work")
+        end
+    elseif m.kind == "client" then
+        local was = vimp_on()
+        vimp.client = if type(m.client) == "string" then m.client else "missing"
+        vimp.status = m.status
+        if vimp_on() and not was then
+            vimp.note = ""
+            log("on VI:MP server " .. tostring(m.status and m.status.server) .. ": the app's own lobby is left")
+            if state.mode ~= "off" then
+                send({ op = "leave" })
+            end
+        elseif was and not vimp_on() and page == "vimp" then
+            vimp.note = "Off the VI:MP server"
+        end
     end
     refresh_rows()
 end)
