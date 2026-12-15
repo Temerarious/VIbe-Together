@@ -386,6 +386,7 @@ struct Story {
     std::string wear_on;      // the wardrobe lines of the body put on (the set is put on again only when they change)
     uint32_t load_seen = 0;   // g_load_over_gen when put on
     double check_at = 0;      // when the look was last looked at
+    double hold_at = 0;       // when the phone's clothes were last committed (story_commit)
     bool asked = false;       // a message came
 };
 Story g_story;
@@ -436,6 +437,45 @@ bool story_look(const std::string& look)
         }
     logf("vibe together: %s is not on the editor's list of people - its look cannot go on", look.c_str());
     return false;
+}
+
+// The phone's clothes made the played character's outfit, over the game's own.
+//
+// Until the player commits an outfit, the dress gate keeps what the game dressed the body in: the set's clothing kinds
+// give way (dressgate.inc: game_layers, gt_native_set - kinds 0..30 left out). F5 commits at its close when its clothes
+// differ from those at its open (wardrobe_edited: g_game_open_clothes). The phone has no open: 0.5.7 committed with
+// nothing to compare, the commit counted as no change of clothes, and the game's outfit kept winning (12-14 log: "Jason
+// wears the set again" with the same upper and lower every time). Here the open's snapshot is set to "nothing" so a set
+// with clothes counts as changed. The commit also makes it the outfit after sleeping (choose_after_sleep), the keeper
+// puts it on at once, and Jason's person look goes on again with the set laid over it.
+bool story_has_clothes() { return !wardrobe_clothes().empty() || full_look_edited(); }
+void story_commit(const char* why)
+{
+    const uint32_t who = g_cc_who;
+    if (who != PERSCHAR_JASON && who != PERSCHAR_LUCIA)
+        return;
+    g_game_open_who = who;
+    g_game_open_clothes.clear();
+    commit_outfit(who);
+    g_wd_keep_kick = g_now;  // the wardrobe keeper at once and four times a second, as when F5 closes with a new set
+    if (who == PERSCHAR_JASON && g_ol.who == who && g_ol.st == OlState::On)
+        g_ol_kick_real = true;
+    g_story.hold_at = g_now;
+    logf("vibe together: %s - the phone's clothes are %s's outfit now (game's own clothes in charge before: %d)", why,
+         who == PERSCHAR_JASON ? "Jason" : "Lucia", g_game_layers.keep(who, real_player_ptr(), g_load_over_gen) ? 1 : 0);
+}
+// A loading or black screen (waking up is one) puts everything on again through story_body, which commits. A cutscene
+// without one dresses the body in the game's outfit too: the phone's clothes are committed again when it ends. (Not on
+// any sign that the game's layers are in charge: once our set is on and accepted, they are, over our own clothes.)
+void story_hold()
+{
+    static bool cut_was = false;
+    const bool cut = g_game_cut;
+    const bool ended = cut_was && !cut;
+    cut_was = cut;
+    if (!ended || g_story.body_on.empty() || g_story.wear_on.empty() || !story_has_clothes())
+        return;
+    story_commit("a cutscene ended");
 }
 
 // The phone's body as the editor's choices for the played character, then saved as F5's Save does.
@@ -506,15 +546,7 @@ void story_body(const std::string& text)
     if (wear != g_story.wear_on) {
         g_story.wear_on = wear;
         wd_changed("VIbe Together");
-        // As F5 does when it closes with a changed set (creator.inc): the set is committed as the played character's
-        // outfit - also the one the game gives back after sleeping (dressgate.inc: commit_outfit, choose_after_sleep) -
-        // the keeper puts it on at once, and Jason's look (a person's look on him) goes on again with the set laid over
-        // it. Without the last, his look machine kept the look's own clothes and no pick of the phone's showed.
-        commit_outfit(g_cc_who);
-        g_wd_keep_kick = g_now;  // the wardrobe keeper at once and four times a second, as when F5 closes with a new set
-        if (g_cc_who == PERSCHAR_JASON && g_ol.who == g_cc_who && g_ol.st == OlState::On)
-            g_ol_kick_real = true;
-        logf("vibe together: the wardrobe set changed - it goes on the story character now");
+        story_commit("the wardrobe set changed");
     }
     cc_save();
     logf("vibe together: the story character's body - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds", g_cc_size, g_cc_skin, g_cc_over.size(),
@@ -584,7 +616,9 @@ void story_tick()
     if (g_story.body != g_story.body_on) {
         g_story.body_on = g_story.body;
         story_body(g_story.body);
+        return;
     }
+    story_hold();
 }
 
 void start()

@@ -1,7 +1,7 @@
 --!nonstrict
 -- VIbe Together: lobbies from the phone, and the other players in your world.
 --
--- The VIbe app on the phone (or F10) opens the app: Join a lobby (the lobbies on
+-- The VIbe app on the phone (or F8) opens the app: Join a lobby (the lobbies on
 -- your network, or a join code you copied), or Create one (player limit, shown
 -- on your network or code only). In a lobby the host can copy the join code,
 -- change the player limit, remove players and close the lobby; others leave.
@@ -18,7 +18,7 @@ local NpcDirector = require("npc_director")
 local ViseHelpers = require("vise_helpers")
 
 local CMD = "vibe_together:cmd"
-local APP_KEY = "F10" -- F7 is the game's first-person key
+local APP_KEY = "F8" -- not F7 (first person) or F10 (Windows: the window menu key, it swallows the next key)
 local SEND_EVERY = 0.05
 local LOOK_EVERY = 3.0
 -- In this game build GET_ENTITY_HEADING and SET_ENTITY_HEADING use radians;
@@ -1862,7 +1862,7 @@ local app -- the app beside the phone
 local mirror_on = false
 -- Docked: the app on the screen without the phone - the phone put away while
 -- the Character tab is open (your hands are free: no arm turned to show the
--- phone to the camera), or opened with F10. The same panel and keys; the game's
+-- phone to the camera), or opened with F8. The same panel and keys; the game's
 -- own actions are kept from those keys meanwhile (DOCK_BLOCK).
 local docked = false
 -- The game actions VISE's own menus keep from the game (scripts/lib/
@@ -2327,7 +2327,7 @@ local function phone_away_tick(dt: number): boolean
 end
 
 -- from_tile: opened from the phone's own tile, so the phone is up whatever
--- the game says this frame; the app goes on the phone. F10 opens it beside the
+-- the game says this frame; the app goes on the phone. F8 opens it beside the
 -- phone when the phone is down.
 local function open_app(from_tile: boolean?)
     if from_tile == true then
