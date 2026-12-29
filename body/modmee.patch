@@ -1,39 +1,136 @@
 diff --git a/source/src/creator.inc b/source/src/creator.inc
-index 29eac92..2964cb2 100644
+index 29eac92..d54f1f1 100644
 --- a/source/src/creator.inc
 +++ b/source/src/creator.inc
-@@ -5349,2 +5349,3 @@ void npc_restore_tick(vise::NativeHandle me, uintptr_t doll, uintptr_t mine)
- }
-+namespace vt { bool lets_player(uint64_t model); }  // vibe_ext.inc
- void npc_world_tick()
-@@ -5405,3 +5406,4 @@ void npc_world_tick()
-             continue;
+@@ -3648,0 +3649 @@ struct NpcEdit {
++    int warmth = 0, marks = 0;  // VIbe Together: skin warmth; the zones whose freckles and moles stay off
+@@ -3788 +3789,5 @@ std::vector<Item> pg_want(const NpcEdit& e, const std::vector<Item>& game, int*
+-    return e.wear.empty() ? w : wd_merge(w, e.wear, false);
++    if (!e.wear.empty())
++        w = wd_merge(w, e.wear, false);
++    if (e.marks)
++        w.erase(std::remove_if(w.begin(), w.end(), [&](const Item& i) { return (skin_mark(i.h) & e.marks) != 0; }), w.end());
++    return w;
+@@ -5349,0 +5355,7 @@ void npc_restore_tick(vise::NativeHandle me, uintptr_t doll, uintptr_t mine)
++namespace vt {  // vibe_ext.inc
++bool lets_player(uint64_t model);
++const std::vector<Item>* own_pieces(uint64_t model, uintptr_t p, uint64_t lo, const std::vector<Item>& worn);
++bool dressed(uintptr_t p, uint64_t lo);
++void applied(uintptr_t p, uint64_t lo);
++void own_controls(const NpcEdit& e, uintptr_t p, uint64_t lo, float own_size, const std::vector<Dof>& cur, const std::function<void(uint32_t, float)>& put);
++}
+@@ -5406 +5418,2 @@ void npc_world_tick()
 -        const auto peds = peds_of_model(e.model, me);
 +        const bool played_too = vt::lets_player(e.model);  // VIbe Together: its online character is played
 +        const auto peds = peds_of_model(e.model, played_too ? vise::NativeHandle{} : me);
-         if (e.look && !peds.empty() && g_now - keep[e.look] > 2.0) {
-@@ -5414,3 +5416,3 @@ void npc_world_tick()
-         for (const auto& [p, h] : peds) {
+@@ -5415 +5428 @@ void npc_world_tick()
 -            if (!p || p == doll || p == mine || p == g_doll_leaving || p == g_tw_ptr || (g_subj.on && p == g_subj.ptr) || cc_doll_is(h))
 +            if (!p || p == doll || (p == mine && !played_too) || p == g_doll_leaving || p == g_tw_ptr || (g_subj.on && p == g_subj.ptr) || cc_doll_is(h))
-                 continue;
+@@ -5471 +5484 @@ void npc_world_tick()
+-            if (dress) {
++            if (dress || e.marks || vt::dressed(p, h.lo)) {
+@@ -5479,0 +5493 @@ void npc_world_tick()
++                        vt::applied(p, h.lo);
+@@ -5500,0 +5515,3 @@ void npc_world_tick()
++                    // VIbe Together's: what they wore before its edit, so a choice taken back brings their own piece back
++                    const std::vector<Item>* own = vt::own_pieces(e.model, p, h.lo, worn);
++                    const std::vector<Item>& from = own ? *own : worn;
+@@ -5531,0 +5549,2 @@ void npc_world_tick()
++                    else if (own && !sn.put)
++                        off = !wd_same(worn, pg_want(e, from, nullptr)) && sn.tries < 6;
+@@ -5533 +5552,2 @@ void npc_world_tick()
+-                        off = !wd_satisfied(worn, e.wear, false) && sn.tries < 6;
++                        off = (!wd_satisfied(worn, e.wear, false) ||
++                               (e.marks && std::any_of(worn.begin(), worn.end(), [&](const Item& i) { return (skin_mark(i.h) & e.marks) != 0; }))) && sn.tries < 6;
+@@ -5547 +5567 @@ void npc_world_tick()
+-                            const auto want = pg_want(e, worn, nullptr);
++                            const auto want = pg_want(e, from, nullptr);
+@@ -5589,0 +5610 @@ void npc_world_tick()
++            vt::own_controls(e, p, h.lo, sn.own, cur, [&](uint32_t id, float v) { put(id, v, true); });
+@@ -11484 +11505,2 @@ bool mf_editor_open() { return g_cc.open; }
+-int fs_mesh_who() { return g_cc_who == PERSCHAR_JASON ? 1 : (!g_cc_who || g_cc_who == PERSCHAR_LUCIA) ? 0 : -1; }
++namespace vt { bool slot_on(); }
++int fs_mesh_who() { return vt::slot_on() ? 2 : g_cc_who == PERSCHAR_JASON ? 1 : (!g_cc_who || g_cc_who == PERSCHAR_LUCIA) ? 0 : -1; }
+diff --git a/source/src/dressgate.inc b/source/src/dressgate.inc
+index 4bac658..aa4776d 100644
+--- a/source/src/dressgate.inc
++++ b/source/src/dressgate.inc
+@@ -2045 +2045 @@ void gt_person_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t t
+-    if (!e || (e->look_items.empty() && e->wear.empty()))
++    if (!e || (e->look_items.empty() && e->wear.empty() && !e->marks))
+diff --git a/source/src/facemesh.inc b/source/src/facemesh.inc
+index 101ea9c..2f84c20 100644
+--- a/source/src/facemesh.inc
++++ b/source/src/facemesh.inc
+@@ -113,2 +113,2 @@ struct FmHead {
+-FmHead g_fmh[2];
+-const char* FM_WHO[2] = {"Lucia", "Jason"};
++FmHead g_fmh[3];  // 2: VIbe Together's own character while they are played
++const char* FM_WHO[3] = {"Lucia", "Jason", "the own character"};
+@@ -180 +180 @@ void fm_assign_heads()
+-    for (int w = 0; w < 2; ++w) {
++    for (int w = 0; w < 3; ++w) {
+@@ -575,2 +575,3 @@ void fm_head_route(int w, uintptr_t at)
+-    if (g_fmh[1 - w].at == at)
+-        give_up(g_fmh[1 - w], FM_WHO[1 - w]);  // the other character's sliders were in this head (both show the same person)
++    for (int o = 0; o < 3; ++o)
++        if (o != w && g_fmh[o].at == at)
++            give_up(g_fmh[o], FM_WHO[o]);  // the other character's sliders were in this head (both show the same person)
+diff --git a/source/src/haircol_game.inc b/source/src/haircol_game.inc
+index 2d4fc29..3f37253 100644
+--- a/source/src/haircol_game.inc
++++ b/source/src/haircol_game.inc
+@@ -618,0 +619,4 @@ void hc_mem_files()
++namespace vt {  // vibe_ext.inc
++bool slot_on();
++void each_hair(const std::function<void(uint64_t, const HcSpec&)>& f);
++}
+@@ -661 +665,5 @@ void hc_wants()
+-    if (const uintptr_t me = real_player_ptr(); me && me != g_subj.ptr)
++    vt::each_hair([&](uint64_t m, const HcSpec& spec) {
++        if (!hc_own_model(m))
++            want(m, spec);
++    });
++    if (const uintptr_t me = real_player_ptr(); me && me != g_subj.ptr && !vt::slot_on())
 diff --git a/source/src/plugin.cpp b/source/src/plugin.cpp
-index 2de31e5..3a851c7 100644
+index 2de31e5..609959a 100644
 --- a/source/src/plugin.cpp
 +++ b/source/src/plugin.cpp
-@@ -4560,2 +4560,3 @@ void menu_shutdown()
- #include "impex.inc"  // 12-11: share characters - export / import of saved characters and people of the world
+@@ -4560,0 +4561 @@ void menu_shutdown()
 +#include "vibe_ext.inc"  // VIbe Together: bodies asked for by its phone app
- #include "vn.inc"
-@@ -5735,2 +5736,3 @@ extern "C" __declspec(dllexport) int core_init(const vise_host_api_v1* host, con
-     load_cfg(true);
+@@ -4791,0 +4793 @@ void VISE_CALL on_tick(void*, double dt)
++        vt::slot_tick();  // VIbe Together: its own character is played (no story character): the people's part runs for them
+@@ -5735,0 +5738 @@ extern "C" __declspec(dllexport) int core_init(const vise_host_api_v1* host, con
 +    vt::start();
-     return 0;
-@@ -5741,2 +5743,3 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
-     on_tick(nullptr, dt);
-+    vt::tick();
- }
-@@ -5745,2 +5748,3 @@ extern "C" __declspec(dllexport) void core_shutdown()
- {
+@@ -5741,0 +5745,4 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
++    if (gt_tick_enter()) {  // vt changes the people's edits, which the dress gate reads on the game's threads
++        vt::tick();
++        gt_tick_leave();
++    }
+@@ -5745,0 +5753 @@ extern "C" __declspec(dllexport) void core_shutdown()
 +    vt::shutdown();  // VIbe Together: its bodies come off with this DLL
-     rig::stop();
+diff --git a/source/src/sculpt.inc b/source/src/sculpt.inc
+index 695fe2e..a016a9d 100644
+--- a/source/src/sculpt.inc
++++ b/source/src/sculpt.inc
+@@ -381,0 +382 @@ using FsSharedHead = bool (*)(uintptr_t);
++namespace vt { uint32_t slot_key(); }  // vibe_ext.inc: which body of its own character is played (0: none)
+@@ -403 +404,2 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
+-        if (switching || gap || g_who_played != who_seen) {
++        const uint32_t who_now = vt::slot_key() ? vt::slot_key() : g_who_played;
++        if (switching || gap || who_now != who_seen) {
+@@ -411 +413 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
+-            who_seen = g_who_played;
++            who_seen = who_now;
+@@ -437,0 +440,2 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
++    if (w != 2 && g_fmh[2].at)
++        fm_head_route(2, 0);  // VIbe Together's character is not played any more: the game's own words back (only if ours are still in)
+diff --git a/source/src/skin.inc b/source/src/skin.inc
+index 5333329..b45c7dc 100644
+--- a/source/src/skin.inc
++++ b/source/src/skin.inc
+@@ -1049,2 +1049,2 @@ void sk_wants(std::vector<SkWant>& w)
+-        if (e.skin && !model_child(e.model))
+-            add(e.model, e.skin);
++        if ((e.skin || e.warmth) && !model_child(e.model))
++            add(e.model, sk_pair(e.skin, e.warmth));

@@ -1179,9 +1179,12 @@ end
 -- Hair goes on the Body tab (Hairstyles is where length comes from: there
 -- is no length slider; Hair Color, Facial Hair, its colour and Eyebrows),
 -- the rest of the wardrobe on the Clothing tab.
-local HAIR_KINDS = { [31] = true, [32] = true, [33] = true, [34] = true, [35] = true }
+local HAIR_KINDS = {
+    [31] = true, [32] = true, [33] = true, [34] = true, [35] = true, -- hair, facial hair, brows and their colours
+    [36] = true, [37] = true, [39] = true, [40] = true, [41] = true, [42] = true, -- makeup, nails, piercings, grills, chest hair, other
+}
 
--- hair: true for the hair kinds only (Body tab), false for all but them.
+-- hair: true for what belongs to the body (Body tab), false for the clothes (Clothing tab).
 local function wardrobe_rows(add, b: number, hair: boolean?)
     if body_cat == nil or #wardrobe_kinds == 0 then
         if hair ~= true then -- the Body tab says it already
@@ -1191,7 +1194,7 @@ local function wardrobe_rows(add, b: number, hair: boolean?)
     end
     fetch_next_kind()
     if hair == true then
-        add({ kind = "header", label = "Hair" })
+        add({ kind = "header", label = "Hair, face and nails" })
     end
     for _, kd in ipairs(wardrobe_kinds) do
         local k = tonumber(kd.k) :: number
@@ -1300,25 +1303,30 @@ local function wardrobe_rows(add, b: number, hair: boolean?)
             end
         end
     end
-    if hair == true then
-        return -- the actions for the whole wardrobe are on the Clothing tab
-    end
-    local count = 0
+    -- Back to the look's own: only what this tab shows.
+    local changed = {}
     for key in pairs(dress[b]) do
-        if not FACE_KINDS[tonumber(key) or -1] then
-            count += 1
+        local k = tonumber(key) or -1
+        if not FACE_KINDS[k] and (HAIR_KINDS[k] == true) == (hair == true) then
+            table.insert(changed, key)
         end
     end
+    local count = #changed
     if count > 0 then
         add({
             kind = "action",
-            label = "Wear the look's own (" .. tostring(count) .. " changed)",
+            label = (if hair == true then "Hair and face as the look's own (" else "Wear the look's own (") .. tostring(count) .. " changed)",
             on_select = function()
-                dress[b] = {}
+                for _, key in ipairs(changed) do
+                    dress[b][key] = nil
+                end
                 vise.storage.set("oc_dress_" .. b, dress[b])
                 body_rev += 1
             end,
         })
+    end
+    if hair == true then
+        return
     end
     local hidden = 0
     for _ in pairs(misfit[char_model] or {}) do
@@ -1684,7 +1692,6 @@ local function body_rows(add, b: number)
     -- The story character's further controls, from the editor's catalog.
     control_group(add, s, b, "Face shape", "face")
     control_group(add, s, b, "Bounce", "jiggle")
-    control_group(add, s, b, "Clothes fit", "fit")
     -- Tattoos: the editor's catalog by body place (several at once).
     local td = kind_data[WARDROBE_TATTOOS]
     if td == nil then
@@ -1947,9 +1954,9 @@ local function players_header()
     return string.format("Players %d / %d", #(state.players or {}), state.max or 0)
 end
 
--- Under the preset, the edits in two tabs: Body (first, and shown at first)
--- and Clothing. On the phone they are a strip of tabs in the list.
-local EDIT_TABS = { "Body", "Clothing", "Saved" }
+-- The Character tab's own three: who it is (slot, preset, saved looks), the
+-- body, and the clothes. A strip of tabs at the top of the list.
+local EDIT_TABS = { "Character", "Body", "Clothing" }
 
 -- Saved looks: the preset with everything chosen on it (body, skin, face, hair,
 -- tattoos, clothes), under a name, to put on again.
@@ -1960,6 +1967,11 @@ local saved = {
     note = "",
     sure = false, -- Delete was chosen once
     named = nil :: ((string) -> ())?, -- waiting for the clipboard's text
+    -- VIbe-Roster's slots, each with a character of its own ("3", "4"), and what the story character wore ("story")
+    slots = {} :: { [string]: any },
+    base = nil :: string?, -- the slot being edited is empty: what the editor showed when it was picked
+    label = nil :: string?, -- the name of the saved look worn, and its preset
+    label_model = nil :: string?,
 }
 do
     local kept = vise.storage.get("oc_saved")
@@ -2022,6 +2034,7 @@ function saved.wear(l: any)
     vise.storage.set("oc_dress_" .. b, dress[b])
     save_shape(b) -- (the editor hears of both)
     set_char_model(l.model)
+    saved.base, saved.label, saved.label_model = nil, l.name, l.model
     saved.note = "Wearing " .. l.name
 end
 
@@ -2116,26 +2129,184 @@ function saved.rows(add)
         end,
     })
 end
-local edit_tab = math.clamp(tonumber(vise.storage.get("oc_edit_sub")) or 1, 1, #EDIT_TABS)
+local edit_tab = math.clamp(tonumber(vise.storage.get("oc_edit_page")) or 1, 1, #EDIT_TABS)
+
+local XCHAR_TARGETS = { "Slot 3", "Slot 4", "Story" }
+local xchar_present = false
+local xchar_target = math.clamp(tonumber(vise.storage.get("oc_xchar_target")) or 1, 1, #XCHAR_TARGETS)
+vise.events.on("xchar:ready", function()
+    if not xchar_present then
+        xchar_present = true
+        log("VIbe-Roster detected; editing " .. XCHAR_TARGETS[xchar_target])
+    end
+end)
+do
+    local kept = vise.storage.get("oc_slots")
+    if type(kept) == "table" then
+        for k, l in pairs(kept) do
+            if type(l) == "table" and type(l.name) == "string" and type(l.model) == "string" then
+                saved.slots[tostring(k)] = l
+            end
+        end
+    end
+end
+
+-- A value written out, its keys in order: tells whether two looks are the same.
+function saved.flat(v: any): string
+    if type(v) ~= "table" then
+        return tostring(v)
+    end
+    local parts = {}
+    for k, x in pairs(v) do
+        table.insert(parts, tostring(k) .. "=" .. saved.flat(x))
+    end
+    table.sort(parts)
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+
+function saved.key(): string
+    local b = body_index(char_model)
+    return char_model .. saved.flat(shapes[b]) .. saved.flat(dress[b])
+end
+
+function saved.slot(): string
+    return if xchar_target == 1 then "3" elseif xchar_target == 2 then "4" else "story"
+end
+
+-- What the editor shows now becomes the character of the slot being edited.
+function saved.keep()
+    local l = saved.now(if saved.label ~= nil and saved.label_model == char_model then saved.label :: string else model_label(char_model))
+    l.text = body_text(body_index(char_model), char_model)
+    l.on = char_on
+    local old = saved.slots[saved.slot()]
+    if old ~= nil and saved.flat(old) == saved.flat(l) then
+        return
+    end
+    saved.slots[saved.slot()] = l
+    local ok, err = pcall(vise.storage.set, "oc_slots", saved.slots)
+    if not ok then
+        log("saving the slots: " .. tostring(err))
+    end
+end
+
+-- Another slot to edit: the one left keeps its character, and the editor shows the new one's.
+function saved.edit_slot(v: number)
+    v = math.clamp(v, 1, #XCHAR_TARGETS)
+    if v == xchar_target then
+        return
+    end
+    if saved.slot() == "story" or saved.slots[saved.slot()] ~= nil then
+        saved.keep()
+    end
+    xchar_target = v
+    vise.storage.set("oc_xchar_target", v)
+    local l = saved.slots[saved.slot()]
+    if l ~= nil then
+        saved.wear(l)
+        saved.note = ""
+    end
+    -- A story character with nothing kept stays as they are: they never take a slot's look.
+    char_on = if saved.slot() == "story" then l ~= nil and l.on == true else true
+    vise.storage.set("oc_on", char_on)
+    saved.base = if l == nil then saved.key() else nil
+end
+if xchar_target ~= 3 and saved.slots[saved.slot()] == nil then
+    saved.base = saved.key()
+end
+pcall(vise.events.emit, "xchar:ping", {})
 
 local function character_rows(add)
+    local body = body_index(char_model)
+    add({
+        kind = "choice",
+        subtabs = true, -- a strip of tabs on the phone; a choice row beside it
+        label = "Edit",
+        choices = EDIT_TABS,
+        value = edit_tab,
+        on_change = function(v)
+            edit_tab = v
+            vise.storage.set("oc_edit_page", v)
+        end,
+    })
     if #swap.note > 0 then
         add({ kind = "info", label = swap.note })
     end
-    add({
-        kind = "toggle",
-        label = "Use the preset's look",
-        value = char_on,
-        on_change = function(v)
-            char_on = v == true
-            vise.storage.set("oc_on", char_on)
-        end,
-    })
+    if edit_tab ~= 1 then
+        if not char_on then
+            add({ kind = "info", label = "Your story character's own look" })
+            add({ kind = "info", label = "Pick a preset on the Character tab first" })
+        elseif edit_tab == 2 then
+            body_rows(add, body)
+            wardrobe_rows(add, body, true)
+            colour_rows(add, body)
+        else
+            wardrobe_rows(add, body)
+            control_group(add, shapes[body], body, "Clothes fit", "fit")
+        end
+        return
+    end
+    if xchar_present then
+        add({
+            kind = "choice",
+            label = "Character slot",
+            choices = XCHAR_TARGETS,
+            value = xchar_target,
+            on_change = function(v)
+                saved.edit_slot(v)
+            end,
+        })
+        if xchar_target ~= 3 and saved.base ~= nil then
+            add({ kind = "info", label = "Slot " .. saved.slot() .. " is empty: pick a preset or a saved look" })
+            add({
+                kind = "action",
+                label = "Use this one in Slot " .. saved.slot(),
+                on_select = function()
+                    saved.base = nil
+                end,
+            })
+        end
+        if char_on and saved.base == nil and (xchar_target == 1 or xchar_target == 2) then
+            local slot_num = if xchar_target == 1 then 3 else 4
+            add({
+                kind = "action",
+                label = "Switch: Slot " .. tostring(slot_num),
+                on_select = function()
+                    vise.events.emit("xchar:switch", { slot = slot_num })
+                end,
+            })
+            add({
+                kind = "action",
+                label = "Meet Up: Slot " .. tostring(slot_num),
+                on_select = function()
+                    vise.events.emit("xchar:partner", { slot = slot_num })
+                end,
+            })
+            add({
+                kind = "action",
+                label = "Back to Story",
+                on_select = function()
+                    vise.events.emit("xchar:switch", { slot = 0 })
+                end,
+            })
+        end
+    end
+    if not xchar_present or xchar_target == 3 then
+        add({
+            kind = "toggle",
+            label = "Use the preset's look",
+            value = char_on,
+            on_change = function(v)
+                char_on = v == true
+                vise.storage.set("oc_on", char_on)
+            end,
+        })
+    end
     if not char_on then
         add({ kind = "info", label = "Your story character's own look" })
         return
     end
-    local body, age = body_index(char_model), age_index(char_model)
+    local age = age_index(char_model)
+    add({ kind = "header", label = "Preset" })
     add({
         kind = "choice",
         label = "Body",
@@ -2175,27 +2346,8 @@ local function character_rows(add)
     else
         add({ kind = "info", label = "No looks of this kind in this game" })
     end
-    add({
-        kind = "choice",
-        subtabs = true, -- a strip of tabs on the phone; a choice row beside it
-        label = "Edit",
-        choices = EDIT_TABS,
-        value = edit_tab,
-        on_change = function(v)
-            edit_tab = v
-            vise.storage.set("oc_edit_sub", v)
-        end,
-    })
-    if edit_tab == LOBBY then
-        body_rows(add, body)
-        wardrobe_rows(add, body, true)
-        colour_rows(add, body)
-    elseif edit_tab == 2 then
-        wardrobe_rows(add, body)
-    else
-        saved.rows(add)
-    end
-    add({ kind = "info", label = "On your story character, kept like an F5 character" })
+    add({ kind = "header", label = "Saved looks" })
+    saved.rows(add)
 end
 
 local function lobby_rows(add)
@@ -2922,9 +3074,9 @@ end
 -- 0.5.5), a frame at a time with PAD::SET_CONTROL_VALUE_NEXT_FRAME, until the
 -- game says the phone is down. Given up after 3 s.
 local BACK_ACTIONS = { 0x308588E6, 0x22A3B800, 0x156F7119 }
-local phone_away = { on = false, t = 0.0, presses = 0, gap = 0.0 }
+local phone_away = { on = false, t = 0.0, presses = 0, gap = 0.0, rest = 0.0 } -- rest: until the phone is looked at again
 local function put_phone_away()
-    phone_away = { on = true, t = 0.0, presses = 0, gap = 0.15 }
+    phone_away = { on = true, t = 0.0, presses = 0, gap = 0.15, rest = 2.0 }
 end
 -- On each frame while under way; true once done (or given up).
 local function phone_away_tick(dt: number): boolean
@@ -3007,6 +3159,42 @@ local function open_app(from_tile: boolean?)
     show_screen()
 end
 
+vise.events.on("xchar:open_phone", function()
+    if not (open or app.visible) then -- (Up moves through the list while the app is open: it never closes it)
+        open_app()
+    end
+end)
+
+-- VIbe-Roster's question for an empty slot was answered: the app opens on that slot's character.
+function saved.open_for(info: any, sub: number, fresh: boolean)
+    if type(info) ~= "table" or (info.slot ~= 3 and info.slot ~= 4) then
+        return
+    end
+    local moved = xchar_target ~= info.slot - 2
+    saved.edit_slot(info.slot - 2)
+    char_on = true
+    vise.storage.set("oc_on", true)
+    if fresh and saved.base ~= nil then
+        if moved then
+            saved.wear({ name = model_label(char_model), model = char_model }) -- the preset with nothing changed on it
+            saved.note = ""
+        end
+        saved.base = nil
+    end
+    edit_tab = sub
+    vise.storage.set("oc_edit_page", sub)
+    set_tab(CHARACTER)
+    if not (open or app.visible) then
+        open_app()
+    end
+end
+vise.events.on("xchar:open_presets", function(info)
+    saved.open_for(info, 1, false)
+end)
+vise.events.on("xchar:open_creator", function(info)
+    saved.open_for(info, 1, true)
+end)
+
 local function pressed(key: string, pad: string): boolean
     return vise.input.just_pressed(key) or vise.input.pad_just_pressed(pad)
 end
@@ -3080,6 +3268,15 @@ local function update_app(dt: number)
             else
                 close_app() -- the phone was put away
                 return
+            end
+        end
+        if docked and not phone_away.on then
+            phone_away.rest -= dt
+            if phone_away.rest <= 0.0 then
+                phone_away.rest = 0.25
+                if phone_up() == true then
+                    put_phone_away() -- up again, or never put away: your hands stay free for the edit
+                end
             end
         end
         if docked and phone_away_tick(dt) then
@@ -3233,6 +3430,12 @@ local function update_preview(dt: number)
         return
     end
     local cam = dress_cam_on()
+    -- Another character can be put under you meanwhile (a slot's preset changed): the new one is held and turned.
+    local now = player_ped()
+    if cam and now ~= nil and now ~= dress_cam.frozen then
+        pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", now, true)
+        dress_cam.frozen = now
+    end
     local m = cam and open
     if m ~= mirror_on then
         mirror_on = m
@@ -3340,21 +3543,58 @@ end
 -- the character's own choices and look come back. Sent on every change, and
 -- every 5 s in case the editor started again.
 local STORY = "vibe_together:story"
-local story_sent = { key = nil :: string?, look = nil :: string?, every = 0.0 }
+local story_sent = { key = nil :: string?, look = nil :: string?, every = 0.0, editing = false }
 local function update_story(dt: number)
     story_sent.every -= dt
+    local use_extra_slot = xchar_present and (xchar_target == 1 or xchar_target == 2)
+    -- The app is open: its keys are its own (no slot tiles behind it). Said again every 5 s, as the look is.
+    local editing = open or app.visible
+    if xchar_present and (editing ~= story_sent.editing or (editing and story_sent.every <= 0.0)) then
+        story_sent.editing = editing
+        vise.events.emit("xchar:editing", { on = if editing then 1 else 0 })
+    end
     local text = if char_on then body_text(body_index(char_model), char_model) else ""
-    local key = tostring(char_on) .. "|" .. char_model .. "|" .. text
+    local key = tostring(char_on) .. "|" .. tostring(use_extra_slot) .. "|" .. tostring(xchar_target) .. "|" .. tostring(saved.base == nil) .. "|" .. char_model .. "|" .. text
     if key == story_sent.key and story_sent.every > 0.0 then
         return
     end
+    story_sent.key = key
+    story_sent.every = 5.0
+
+    if use_extra_slot then
+        if saved.base ~= nil and saved.key() ~= saved.base then
+            saved.base = nil -- something was chosen: the slot has a character now
+        end
+        if char_on and saved.base == nil then
+            saved.keep()
+        end
+    end
+    if xchar_present then
+        for n = 3, 4 do
+            local l = saved.slots[tostring(n)]
+            if l ~= nil then
+                vise.events.emit("xchar:set_slot", {
+                    slot = n,
+                    name = l.name,
+                    model = l.model,
+                    model_hash = ViseHelpers.model_hash64(l.model),
+                    sex = if body_index(l.model) == 2 then "female" else "male",
+                    body = l.text or "",
+                })
+            end
+        end
+    end
+    if use_extra_slot then
+        -- Your story character stays as they are.
+        vise.events.emit(STORY, { on = false, look = "", body = "" })
+        return
+    end
+
     local look = tostring(char_on) .. "|" .. char_model
     if look ~= story_sent.look then
         story_sent.look = look
         log(if char_on then "your story character takes the look of " .. char_model else "your story character's own look")
     end
-    story_sent.key = key
-    story_sent.every = 5.0
     vise.events.emit(STORY, { on = char_on, look = if char_on then char_model else "", body = text })
 end
 

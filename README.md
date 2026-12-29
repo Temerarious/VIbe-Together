@@ -14,9 +14,10 @@ the script libraries and both mod loaders. You choose the loader, **VISE** or
 You need Windows x64 and your own copy of the title, already running. This
 repository contains none of its files.
 
-> **Status of 1.5.0:** every part is tested outside the title, on both
-> loaders. It has not been played in the title on either loader yet. Please
-> report what you find.
+> **Status of 1.6.0:** the character app runs in the title on VISE, with
+> VIbe-Roster's slots. Changes to a slot's body, face and clothes are new and
+> have had little testing there. Lobbies and ViceHook are tested outside the
+> title only. Please report what you find.
 
 ## Installing
 
@@ -80,26 +81,36 @@ The app has three tabs:
   screen in a phone frame and closes the phone (its EXIT is pressed for you);
   the same keys work (B on the tabs closes the app). **F8** opens it the same
   way. Turn yourself with **Q / E** or
-  the right stick. Under the preset, three tabs:
+  the right stick. It has three tabs of its own:
+  - **Character**: the preset, and **Saved looks**: up to 24, each with its
+    preset, body, skin, face, hair, tattoos and clothes. **Save this look**
+    keeps what you wear; then wear it again, replace it, rename it (copy a name
+    first, Ctrl+C) or delete it. With VIbe-Roster, also which slot you edit
+    (below).
   - **Body**: body fat, muscle, body sliders (breasts for a Woman),
     skin tone, skin warmth, wet look, freckles and moles, **Face shape** (head,
-    jaw, chin, cheeks, nose, lips, eyes, ears, teeth, neck), **Bounce** and
-    **Clothes fit**, tattoos, and **Hair**: hairstyle (length comes from the
+    jaw, chin, cheeks, nose, lips, eyes, ears, teeth, neck), **Bounce**,
+    tattoos, and **Hair**: hairstyle (length comes from the
     style), hair colour, facial hair, its colour, eyebrows, and **any colour**
     for the hair and for beard and brows (hue, strength, brightness, tips of
-    their own, streaks).
+    their own, streaks), and makeup, nails, piercings and chest hair.
   - **Clothing**: a line for each kind of the body editor's catalog (clothes,
-    hats, glasses, jewellery, makeup ...) with what is worn in it, and a
-    colour line under it, and **None** (nothing of that kind: a jacket off,
-    the shirt under it stays). A Man gets men's and anyone's pieces, a Woman
+    hats, glasses, jewellery ...) with what is worn in it, and a colour line
+    under it, **None** (nothing of that kind: a jacket off, the shirt under it
+    stays), and **Clothes fit**. A Man gets men's and anyone's pieces, a Woman
     women's and anyone's.
-  - **Saved**: up to 24 looks, each with its preset, body, skin, face, hair,
-    tattoos and clothes. **Save this look** keeps what you wear; then wear it
-    again, replace it, rename it (copy a name first, Ctrl+C) or delete it.
 
   Your character's own F5 choices are kept aside the first time
   (`<character file>.vibe-backup` next to the body editor) and come back when
   **Use the preset's look** goes off.
+
+**Character slots.** [VIbe-Roster](https://github.com/Temerarious/VIbe-Roster)
+(experimental, for VISE) adds two playable characters of your own. With it, the
+Character tab has a **Character slot** line: Slot 3, Slot 4 or Story. Each keeps
+a character of its own, and your story character never takes a slot's look.
+Jaw, chin, cheek, nose and lip changes, **Bounce** and **Clothes fit** show only
+while you play that slot, and may not show on every preset. Passers-by of the
+same preset wear a slot's changes too while it is in the world.
 
 Another mod that changes the game's dress routine - the Protagonist Swap mod
 (`vicky-love.asi`, for one) - keeps the body editor's dress gate out (its log

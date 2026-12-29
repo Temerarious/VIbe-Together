@@ -24,6 +24,7 @@
 //   size <f>          the body's size (taller only: below the person's own it does nothing)
 //   skin <i>          skin tone -100 .. 100
 //   fat <f>           every fat control at once, -1 .. 1
+//   face/jiggle/fit <key> <f>, warmth/wet/marks <i>, haircol ...: the further choices (Extra)
 //   muscle <f>        every muscle control at once, -0.5 .. 1.5
 //   pair <i> <f>      body slider i of the catalog, -1 .. 1
 //   ctl <hex> <f>     one body control, as the editor's own files have them
@@ -56,6 +57,88 @@ bool g_ask = false;
 void send_kind(int kind, int from);
 void report(uint64_t model);
 void check_fits(uint64_t model);
+
+// A person's further choices: what a story character keeps in their file (face shape, bounce, the fit of clothes, skin
+// warmth, wet look, freckles and moles, any colour for hair and beard). Not in the text: their own.
+struct Extra {
+    float face[FS_N] = {}, jig[JG_N] = {}, fit[CF_N] = {};
+    int warmth = 0, wet = 0, marks = 0;
+    HcSpec hair;
+    bool any = false;
+};
+std::unordered_map<uint64_t, Extra> g_extra;   // model -> those of the body put on
+std::unordered_map<uint64_t, double> g_closing;  // model whose body came off -> until when their own is put back
+// What a person had before a body of ours, so a choice taken back brings their own back.
+struct Own {
+    uint64_t lo = 0;
+    std::vector<Item> worn, put;    // their own pieces; what they wore once ours were on
+    bool fresh = false;             // ours just went on: the next look at them is `put`
+    std::map<uint32_t, std::pair<float, double>> ctl;  // body control -> its own value, until when it is put back (0: ours is on)
+    bool sized = false;
+};
+std::unordered_map<uintptr_t, Own> g_own;
+Own& own_entry(uintptr_t p, uint64_t lo)
+{
+    if (g_own.size() > 256)
+        g_own.clear();
+    Own& o = g_own[p];
+    if (o.lo != lo)
+        o = Own{}, o.lo = lo;
+    return o;
+}
+bool is_ours(uint64_t model) { return g_put.count(model) != 0 || g_closing.count(model) != 0; }
+const std::vector<Item>* own_pieces(uint64_t model, uintptr_t p, uint64_t lo, const std::vector<Item>& worn)
+{
+    if (!is_ours(model) || worn.empty())
+        return nullptr;
+    Own& o = own_entry(p, lo);
+    if (o.fresh)
+        o.fresh = false, o.put = worn;
+    if (o.worn.empty() || !(wd_same(worn, o.put) || wd_same(worn, o.worn)))
+        o.worn = worn, o.put.clear();  // first seen, or the game dressed them anew: that is their own now
+    return &o.worn;
+}
+bool dressed(uintptr_t p, uint64_t lo)
+{
+    const auto it = g_own.find(p);
+    return it != g_own.end() && it->second.lo == lo && (it->second.fresh || !it->second.put.empty());
+}
+void applied(uintptr_t p, uint64_t lo)
+{
+    if (const auto it = g_own.find(p); it != g_own.end() && it->second.lo == lo)
+        it->second.fresh = true;
+}
+void own_controls(const NpcEdit& e, uintptr_t p, uint64_t lo, float own_size, const std::vector<Dof>& cur, const std::function<void(uint32_t, float)>& put)
+{
+    if (!is_ours(e.model))
+        return;
+    Own& o = own_entry(p, lo);
+    for (const auto& [id, v] : e.ctl) {
+        const uint32_t want = id;
+        if (const auto it = o.ctl.find(want); it != o.ctl.end()) {
+            it->second.second = 0;
+            continue;
+        }
+        const auto d = std::find_if(cur.begin(), cur.end(), [&](const Dof& x) { return x.id == want; });
+        if (d != cur.end())
+            o.ctl[want] = {d->has ? d->value : 0.f, 0.0};
+    }
+    for (auto it = o.ctl.begin(); it != o.ctl.end();) {
+        const uint32_t id = it->first;
+        if (std::any_of(e.ctl.begin(), e.ctl.end(), [&](const auto& x) { return x.first == id; })) {
+            ++it;
+            continue;
+        }
+        if (it->second.second <= 0)
+            it->second.second = g_now + 3.0;
+        put(id, it->second.first);
+        it = g_now > it->second.second ? o.ctl.erase(it) : std::next(it);
+    }
+    if (e.size > 0 && own_size > 0 && e.size > own_size + 0.002f)
+        o.sized = true;
+    else if (o.sized && own_size > 0)
+        o.sized = false, frame_set(p, own_size - 1.f);
+}
 
 // The played person of this model wears its edit too (npc_world_tick).
 bool lets_player(uint64_t model) { return model && g_player.count(model) != 0; }
@@ -208,6 +291,45 @@ bool parse(const std::string& text, uint64_t model, NpcEdit& e)
     return e.size > 0 || e.skin != 0 || !e.ctl.empty() || !e.wear.empty();
 }
 
+Extra parse_extra(const std::string& text)
+{
+    Extra x;
+    for (int c = 0; c < JG_N; ++c)
+        x.jig[c] = JG_CTLS[c].def;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos)
+            end = text.size();
+        const std::string line = text.substr(at, end - at);
+        at = end + 1;
+        char key[40] = {};
+        float v = 0;
+        int n = 0;
+        if (sscanf(line.c_str(), "face %39s %f", key, &v) == 2) {
+            if (const int c = fs_find(key); c >= 0 && std::isfinite(v))
+                x.face[c] = std::clamp(v, FS_CTLS[c].lo, FS_CTLS[c].hi);
+        } else if (sscanf(line.c_str(), "jiggle %39s %f", key, &v) == 2) {
+            if (const int c = jg_find(key); c >= 0 && std::isfinite(v))
+                x.jig[c] = std::clamp(v, JG_CTLS[c].lo, JG_CTLS[c].hi);
+        } else if (sscanf(line.c_str(), "fit %39s %f", key, &v) == 2) {
+            for (int c = 0; c < CF_N; ++c)
+                if (std::isfinite(v) && !strcmp(key, CF_CTLS[c].key))
+                    x.fit[c] = std::clamp(v, CF_CTLS[c].lo, FIT_HI);
+        } else if (sscanf(line.c_str(), "warmth %d", &n) == 1)
+            x.warmth = std::clamp(n, -100, 100);
+        else if (sscanf(line.c_str(), "wet %d", &n) == 1)
+            x.wet = std::clamp(n, 0, 100);
+        else if (sscanf(line.c_str(), "marks %d", &n) == 1)
+            x.marks = n & 7;
+        else if (!strncmp(line.c_str(), "haircol ", 8))
+            hc_read_line(line.c_str(), x.hair);
+        else
+            continue;
+        x.any = true;
+    }
+    return x;
+}
+
 NpcEdit* find_edit(uint64_t model)
 {
     for (NpcEdit& x : g_npc_edits)
@@ -216,13 +338,29 @@ NpcEdit* find_edit(uint64_t model)
     return nullptr;
 }
 
+void close_edit(uint64_t model);
+// The body comes off: for ten seconds an empty one stands in its place, while their own pieces, body and size go back on.
 void take_off(uint64_t model)
 {
-    g_player.erase(model);
     const auto it = g_put.find(model);
     if (it == g_put.end())
         return;
     g_put.erase(it);
+    g_extra.erase(model);
+    if (NpcEdit* x = find_edit(model)) {
+        *x = NpcEdit{};
+        x->model = model;
+        x->gen = ++g_npc_gen;
+        g_closing[model] = g_now + 10.0;
+        return;
+    }
+    close_edit(model);
+}
+void close_edit(uint64_t model)
+{
+    g_player.erase(model);
+    g_closing.erase(model);
+    g_extra.erase(model);
     const size_t before = g_npc_edits.size();
     g_npc_edits.erase(std::remove_if(g_npc_edits.begin(), g_npc_edits.end(), [&](const NpcEdit& x) { return x.model == model; }), g_npc_edits.end());
     if (g_npc_edits.size() != before) {
@@ -493,42 +631,12 @@ void story_body(const std::string& text)
     g_wear = e.wear;
     // The story character's further choices, as their character file has them (cc_load_from): face shape, bounce,
     // the fit of clothes, warmth, wet look, freckles and moles, any colour for hair and beard. Not in the text: their own.
-    for (int c = 0; c < FS_N; ++c)
-        g_fs_v[c] = 0;
-    for (int c = 0; c < JG_N; ++c)
-        g_jg_v[c] = JG_CTLS[c].def;
-    for (float& x : g_cf_v)
-        x = 0;
-    g_cc_warmth = 0, g_cc_wet = 0, g_cc_marks = 0;
-    g_cc_hair = HcSpec{};
-    for (size_t at = 0; at < text.size();) {
-        size_t end = text.find('\n', at);
-        if (end == std::string::npos)
-            end = text.size();
-        const std::string line = text.substr(at, end - at);
-        at = end + 1;
-        char key[40] = {};
-        float v = 0;
-        int n = 0;
-        if (sscanf(line.c_str(), "face %39s %f", key, &v) == 2) {
-            if (const int c = fs_find(key); c >= 0 && std::isfinite(v))
-                g_fs_v[c] = std::clamp(v, FS_CTLS[c].lo, FS_CTLS[c].hi);
-        } else if (sscanf(line.c_str(), "jiggle %39s %f", key, &v) == 2) {
-            if (const int c = jg_find(key); c >= 0 && std::isfinite(v))
-                g_jg_v[c] = std::clamp(v, JG_CTLS[c].lo, JG_CTLS[c].hi);
-        } else if (sscanf(line.c_str(), "fit %39s %f", key, &v) == 2) {
-            for (int c = 0; c < CF_N; ++c)
-                if (std::isfinite(v) && !strcmp(key, CF_CTLS[c].key))
-                    g_cf_v[c] = std::clamp(v, CF_CTLS[c].lo, FIT_HI);
-        } else if (sscanf(line.c_str(), "warmth %d", &n) == 1)
-            g_cc_warmth = std::clamp(n, -100, 100);
-        else if (sscanf(line.c_str(), "wet %d", &n) == 1)
-            g_cc_wet = std::clamp(n, 0, 100);
-        else if (sscanf(line.c_str(), "marks %d", &n) == 1)
-            g_cc_marks = n & 7;
-        else if (!strncmp(line.c_str(), "haircol ", 8))
-            hc_read_line(line.c_str());
-    }
+    const Extra x = parse_extra(text);
+    memcpy(g_fs_v, x.face, sizeof g_fs_v);
+    memcpy(g_jg_v, x.jig, sizeof g_jg_v);
+    memcpy(g_cf_v, x.fit, sizeof g_cf_v);
+    g_cc_warmth = x.warmth, g_cc_wet = x.wet, g_cc_marks = x.marks;
+    g_cc_hair = x.hair;
     g_fs_dirty = g_jg_dirty = g_cf_dirty = true;
     g_cc_retry_all = true;  // every slider asked again, as when another character is played
     // The set is put on again only when the wardrobe lines changed: a slider, a colour or the skin is not a reason to
@@ -634,6 +742,120 @@ void start()
     logf("vibe together: listening for bodies from the phone");
 }
 
+// ---- Its own character played --------------------------------------------------------------------------------------
+// The game then says no story character is played, and the editor's tick ends early (sync_story_actor): nothing of the
+// people's part ran, so no choice ever reached the played one. Here that part runs, and the parts made for the played
+// story character (face, bounce, fit, wet look) run with this character's values in place of the story character's -
+// put back before the step ends, so the story character's choices and file are never touched.
+bool g_slot_on = false;        // inside that step
+uintptr_t g_slot_ped = 0;      // the body it last ran for
+uint32_t g_slot_gen = 0;
+bool slot_on() { return g_slot_on; }
+uint32_t slot_key() { return g_slot_on ? static_cast<uint32_t>(g_slot_ped >> 4) | 0x80000000u : 0; }
+
+// the adults-only check of the people of the world (npc_world_tick) passed for this body
+bool passed(uintptr_t p)
+{
+    const auto it = g_pg_seen.find(p);
+    return it != g_pg_seen.end() && it->second.ok > 0;
+}
+uint64_t slot_model()  // 0: no character of ours is played
+{
+    if (!g_base || !g_cc.loaded || g_cc.open || g_subj.on || g_bs_on || g_pe.on)
+        return 0;
+    const uint64_t m = sk_model_of(real_player_ptr());
+    return m && !sk_story_model(m) && !model_child(m) && lets_player(m) && is_ours(m) ? m : 0;
+}
+struct SlotScope {
+    float face[FS_N], jig[JG_N], fit[CF_N];
+    int wet = g_cc_wet;
+    SlotScope(const Extra& x)
+    {
+        memcpy(face, g_fs_v, sizeof face), memcpy(jig, g_jg_v, sizeof jig), memcpy(fit, g_cf_v, sizeof fit);
+        memcpy(g_fs_v, x.face, sizeof face), memcpy(g_jg_v, x.jig, sizeof jig), memcpy(g_cf_v, x.fit, sizeof fit);
+        g_cc_wet = x.wet;
+        g_slot_on = true;
+    }
+    ~SlotScope()
+    {
+        g_slot_on = false;
+        memcpy(g_fs_v, face, sizeof face), memcpy(g_jg_v, jig, sizeof jig), memcpy(g_cf_v, fit, sizeof fit);
+        g_cc_wet = wet;
+    }
+    SlotScope(const SlotScope&) = delete;
+    SlotScope& operator=(const SlotScope&) = delete;
+};
+void slot_tick()
+{
+    const uint64_t m = slot_model();
+    if (!m || in_load())
+        return;
+    wd_slots_tick(400);
+    if (g_wd_slots_done)
+        wd_kits_tick(150);
+    wd_places_build();
+    wd_extra_build();
+    npc_world_tick();
+    hl_tick();
+    hl_others_tick();
+    fs_copies_tick();
+    const uintptr_t p = real_player_ptr();
+    const NpcEdit* e = find_edit(m);
+    if (!e || !passed(p))
+        return;
+    Extra x;
+    for (int c = 0; c < JG_N; ++c)
+        x.jig[c] = JG_CTLS[c].def;
+    if (const auto it = g_extra.find(m); it != g_extra.end())
+        x = it->second;
+    if (p != g_slot_ped || e->gen != g_slot_gen) {
+        if (p != g_slot_ped)
+            logf("vibe together: the own character is played (model %016llx, ped %p) - their choices go on", static_cast<unsigned long long>(m), reinterpret_cast<void*>(p));
+        g_slot_ped = p, g_slot_gen = e->gen;
+        g_fs_dirty = g_jg_dirty = g_cf_dirty = true;
+    }
+    {
+        SlotScope scope(x);
+        fs_tick();
+        cc_wet_tick();
+        jg_tick();
+        cf_tick();
+        hc_tick();
+    }
+    sk_tick();
+}
+void slot_gone()  // a story character is played again (or another body): their own values are bound anew
+{
+    if (!g_slot_ped || slot_model())
+        return;
+    g_slot_ped = 0;
+    g_fs_dirty = g_jg_dirty = g_cf_dirty = true;
+}
+// The same character beside the played one (met up with): the face as far as it is on bones. Jaw, chin, cheeks, nose and
+// lips are in the head mesh, and bounce and fit are one body's: those are on while the character is played.
+void others_tick()
+{
+    static double next = 0;
+    if (g_now < next || g_extra.empty() || !g_base || g_cc.open || g_subj.on || g_bs_on || in_load())
+        return;
+    next = g_now + 0.4;
+    const uintptr_t mine = real_player_ptr();
+    for (const auto& [model, x] : g_extra) {
+        if (!fs_vals_any(x.face))
+            continue;
+        int n = 0;
+        for (const auto& [p, h] : peds_of_model(model, vise::NativeHandle{}))
+            if (p && p != mine && p != cc_doll_ptr() && passed(p) && ++n <= 3)
+                fs_x_want(p, 0, x.face);
+    }
+}
+void each_hair(const std::function<void(uint64_t, const HcSpec&)>& f)
+{
+    for (const auto& [model, x] : g_extra)
+        if (x.hair.any())
+            f(model, x.hair);
+}
+
 // On the editor's tick.
 void tick()
 {
@@ -652,6 +874,12 @@ void tick()
             gone.push_back(model);
     for (const uint64_t m : gone)
         take_off(m);
+    gone.clear();
+    for (const auto& [model, until] : g_closing)
+        if (g_now > until)
+            gone.push_back(model);
+    for (const uint64_t m : gone)
+        close_edit(m);
     for (const auto& [model, want] : g_wants) {
         if (!g_npc_loaded)
             break;  // the saved people of the world first: npc_load_all() starts the list anew
@@ -659,7 +887,7 @@ void tick()
             continue;
         NpcEdit* have = find_edit(model);
         const auto put = g_put.find(model);
-        if (have && put == g_put.end())
+        if (have && put == g_put.end() && !g_closing.count(model))
             continue;  // the player's own saved edit of this model: theirs wins
         if (want.player)
             g_player.insert(model);
@@ -668,18 +896,24 @@ void tick()
         if (have && put != g_put.end() && put->second == want.text)
             continue;  // on already
         NpcEdit e;
-        if (!parse(want.text, model, e)) {
+        const Extra extra = parse_extra(want.text);
+        if (!parse(want.text, model, e) && !extra.any) {
             take_off(model);
             continue;
         }
+        e.warmth = extra.warmth, e.marks = extra.marks;
+        g_extra[model] = extra;
+        g_closing.erase(model);
         if (have)
             g_npc_edits.erase(std::remove_if(g_npc_edits.begin(), g_npc_edits.end(), [&](const NpcEdit& x) { return x.model == model; }), g_npc_edits.end());
         e.gen = ++g_npc_gen;
         g_npc_edits.push_back(e);
         g_put[model] = want.text;
-        logf("vibe together: body for model %016llx%s - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds, %zu tattoos", static_cast<unsigned long long>(model),
-             want.player ? " (played too)" : "", e.size, e.skin, e.ctl.size(), e.wear.kinds.size(), e.wear.has(TATTOO_KIND) ? e.wear.kinds.at(TATTOO_KIND).size() : size_t(0));
+        logf("vibe together: body for model %016llx%s%s - size %.3f, skin tone %d %%, %zu body controls, %zu wardrobe kinds, %zu tattoos", static_cast<unsigned long long>(model),
+             want.player ? " (played too)" : "", extra.any ? " (with face, skin, hair, bounce or fit)" : "", e.size, e.skin, e.ctl.size(), e.wear.kinds.size(), e.wear.has(TATTOO_KIND) ? e.wear.kinds.at(TATTOO_KIND).size() : size_t(0));
     }
+    slot_gone();
+    others_tick();
     story_tick();
     static double reported_at = 0;
     if (g_now - reported_at > 1.0) {  // a person of the model may come into the world later: looked for once a second
@@ -791,8 +1025,10 @@ void shutdown()
     std::vector<uint64_t> all;
     for (const auto& [model, text] : g_put)
         all.push_back(model);
+    for (const auto& [model, until] : g_closing)
+        all.push_back(model);
     for (const uint64_t m : all)
-        take_off(m);
+        g_put.erase(m), close_edit(m);  // at once: no tick comes any more
     g_wants.clear();
     g_player.clear();
 }

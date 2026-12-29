@@ -208,7 +208,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vibe-together"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "ab_glyph",
  "serde",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "vt-harness"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "serde_json",
  "vibe-together",
@@ -228,14 +228,14 @@ dependencies = [
 
 [[package]]
 name = "vt-lobby"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "vt-net",
 ]
 
 [[package]]
 name = "vt-net"
-version = "1.5.0"
+version = "1.6.0"
 
 [[package]]
 name = "zmij"

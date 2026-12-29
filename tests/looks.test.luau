@@ -67,16 +67,7 @@ T.test("a look is saved with the preset, body and clothes", function()
     press("F8")
     press("LEFT") -- the tabs go round: Character
     T.equal(shown().tab, 2)
-    for _ = 1, 80 do -- to the strip with Saved in it
-        local r = chosen()
-        if r ~= nil and r.choices ~= nil and table.find(r.choices, "Saved") then
-            break
-        end
-        press("DOWN")
-    end
-    T.truthy(chosen() ~= nil and chosen().choices ~= nil and table.find(chosen().choices, "Saved"), labels())
-    press("RIGHT")
-    press("RIGHT")
+    T.equal(shown().rows[1].choices, { "Character", "Body", "Clothing" })
     has("Save this look = 0 of 24")
     to("Save this look")
     press("ENTER")
