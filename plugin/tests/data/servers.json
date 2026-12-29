@@ -1,0 +1,155 @@
+{
+ "updated": 1,
+ "rev": "x",
+ "platforms": [
+  {
+   "id": "fastermp",
+   "ok": true,
+   "at": 1798561813058
+  },
+  {
+   "id": "vimp",
+   "ok": true,
+   "at": 1798561813121
+  },
+  {
+   "id": "americasm",
+   "ok": true,
+   "at": 1798561813170
+  },
+  {
+   "id": "leonidamp",
+   "ok": true,
+   "at": 1798561813447
+  }
+ ],
+ "servers": [
+  {
+   "n": 72,
+   "max": 1000,
+   "avg": 0,
+   "since": 10,
+   "spark": [
+    1,
+    2
+   ],
+   "id": "fm-000000000001",
+   "p": "fastermp",
+   "name": "𝗥𝗣 ⭐City⭐",
+   "desc": "Jobs and homes.\nPolice.",
+   "mode": "roleplay",
+   "langs": [
+    "en"
+   ],
+   "addr": "play.example.com:14684",
+   "join": "mod sixm join play.example.com:14684 abababababababababababababababababababababababababababababababab"
+  },
+  {
+   "n": 30,
+   "max": 64,
+   "avg": 0,
+   "since": 30,
+   "spark": [
+    1,
+    2
+   ],
+   "id": "vi-000000000002",
+   "p": "vimp",
+   "name": "Drift Club",
+   "mode": "racing",
+   "addr": "203.0.113.5:7788",
+   "join": "vimp://connect/203.0.113.5:7788",
+   "version": "0.4.0"
+  },
+  {
+   "n": 3,
+   "max": 64,
+   "avg": 0,
+   "since": 20,
+   "spark": [
+    1,
+    2
+   ],
+   "id": "vi-000000000003",
+   "p": "vimp",
+   "name": "Private",
+   "access": "password",
+   "addr": "203.0.113.6:7788",
+   "join": "vimp://connect/203.0.113.6:7788"
+  },
+  {
+   "n": 6,
+   "max": 64,
+   "avg": 0,
+   "since": 1798478100,
+   "spark": [
+    1,
+    2
+   ],
+   "id": "am-000000000004",
+   "p": "americasm",
+   "name": "Story RP",
+   "mode": "roleplay",
+   "access": "whitelist",
+   "join": "https://americasm.tech/join/abcdefghijklmnop"
+  },
+  {
+   "n": 0,
+   "max": 64,
+   "avg": 0,
+   "since": 1798478100,
+   "spark": [
+    1,
+    2
+   ],
+   "id": "am-000000000005",
+   "p": "americasm",
+   "name": "Bad link",
+   "join": "https://example.com/join/abc"
+  },
+  {
+   "n": 0,
+   "max": 64,
+   "avg": 0,
+   "since": 1798478100,
+   "spark": [
+    1,
+    2
+   ],
+   "id": "lm-000000000006",
+   "p": "leonidamp",
+   "name": "Official",
+   "official": true,
+   "addr": "203.0.113.7:49251"
+  },
+  {
+   "n": 0,
+   "max": 64,
+   "avg": 0,
+   "since": 1798478100,
+   "spark": [
+    1,
+    2
+   ],
+   "id": "vi-000000000007",
+   "p": "vimp",
+   "name": "Bad address",
+   "addr": "203.0.113.8:7788 & calc",
+   "join": "vimp://connect/x"
+  },
+  {
+   "n": 0,
+   "max": 64,
+   "avg": 0,
+   "since": 1798478100,
+   "spark": [
+    1,
+    2
+   ],
+   "id": "zz-000000000008",
+   "p": "newplatform",
+   "name": "Unknown platform",
+   "addr": "203.0.113.9:1"
+  }
+ ]
+}

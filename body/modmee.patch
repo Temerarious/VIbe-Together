@@ -1,0 +1,39 @@
+diff --git a/source/src/creator.inc b/source/src/creator.inc
+index 29eac92..2964cb2 100644
+--- a/source/src/creator.inc
++++ b/source/src/creator.inc
+@@ -5349,2 +5349,3 @@ void npc_restore_tick(vise::NativeHandle me, uintptr_t doll, uintptr_t mine)
+ }
++namespace vt { bool lets_player(uint64_t model); }  // vibe_ext.inc
+ void npc_world_tick()
+@@ -5405,3 +5406,4 @@ void npc_world_tick()
+             continue;
+-        const auto peds = peds_of_model(e.model, me);
++        const bool played_too = vt::lets_player(e.model);  // VIbe Together: its online character is played
++        const auto peds = peds_of_model(e.model, played_too ? vise::NativeHandle{} : me);
+         if (e.look && !peds.empty() && g_now - keep[e.look] > 2.0) {
+@@ -5414,3 +5416,3 @@ void npc_world_tick()
+         for (const auto& [p, h] : peds) {
+-            if (!p || p == doll || p == mine || p == g_doll_leaving || p == g_tw_ptr || (g_subj.on && p == g_subj.ptr) || cc_doll_is(h))
++            if (!p || p == doll || (p == mine && !played_too) || p == g_doll_leaving || p == g_tw_ptr || (g_subj.on && p == g_subj.ptr) || cc_doll_is(h))
+                 continue;
+diff --git a/source/src/plugin.cpp b/source/src/plugin.cpp
+index 2de31e5..3a851c7 100644
+--- a/source/src/plugin.cpp
++++ b/source/src/plugin.cpp
+@@ -4560,2 +4560,3 @@ void menu_shutdown()
+ #include "impex.inc"  // 12-11: share characters - export / import of saved characters and people of the world
++#include "vibe_ext.inc"  // VIbe Together: bodies asked for by its phone app
+ #include "vn.inc"
+@@ -5735,2 +5736,3 @@ extern "C" __declspec(dllexport) int core_init(const vise_host_api_v1* host, con
+     load_cfg(true);
++    vt::start();
+     return 0;
+@@ -5741,2 +5743,3 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
+     on_tick(nullptr, dt);
++    vt::tick();
+ }
+@@ -5745,2 +5748,3 @@ extern "C" __declspec(dllexport) void core_shutdown()
+ {
++    vt::shutdown();  // VIbe Together: its bodies come off with this DLL
+     rig::stop();

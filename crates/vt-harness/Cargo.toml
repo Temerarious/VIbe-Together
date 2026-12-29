@@ -1,0 +1,11 @@
+[package]
+name = "vt-harness"
+description = "Runs a built plugin without the title: a stand-in for VISE and for VIbe's phone screen, for tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vibe-together = { path = "../../plugin" }
+serde_json = "1"

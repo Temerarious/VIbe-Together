@@ -2,3 +2,5 @@
 *.asi
 *.dll
 *.pdb
+/dist/
+/work/
