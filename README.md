@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.png" alt="VIbe Together logo" width="320">
+</p>
+
 # VIbe Together
 
 Play together in one world, in a newer title. One player opens a lobby from
